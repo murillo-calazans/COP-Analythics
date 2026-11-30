@@ -2,12 +2,12 @@ let notifCache = null;
 
 const NOTIF_CSS = `
 .notif-painel{
-    position: fixed; z-index: 9990; top: 64px; right: 16px;
-    width: 360px; max-width: 92vw; max-height: 72vh; overflow-y: auto;
+    position: fixed; z-index: 9990; bottom: 70px; right: 16px;
+    width: 360px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto;
     background: var(--cor-superficie, #fff); color: var(--cor-texto);
     border: 1px solid var(--cor-borda); border-radius: 14px;
     box-shadow: 0 16px 48px rgba(2,6,23,.25);
-    opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity .15s, transform .15s;
+    opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity .15s, transform .15s;
 }
 .notif-painel.aberto{ opacity: 1; transform: none; pointer-events: auto; }
 .notif-topo{ display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--cor-borda); }
@@ -29,11 +29,61 @@ const NOTIF_CSS = `
 .notif-vertodas:hover{ background: var(--cor-fundo-suave, rgba(0,0,0,.04)); }
 .notif-rodape{ padding: 10px 16px; border-top: 1px solid var(--cor-borda); font-size: 11.5px; color: var(--cor-texto-suave); }
 html[data-tema="dark"] .notif-painel{ background: var(--cor-superficie, #0f172a); }
+/* 30/11: engrenagem dourada no canto inferior direito — espelho da engrenagem das abas (css/menuroda.css .abas-canto).
+   Fechada: um quarto da engrenagem com o sino (selo = comerciais + tarefas). Mouse em cima: abre Comerciais e Tarefas. */
+#btnNotificacoes{ display: none !important; }
+.notif-canto{
+    --D:210px;
+    position:fixed; right:0; bottom:0; z-index:41;
+    width:calc(var(--D)/2 + 12px); height:calc(var(--D)/2 + 12px); overflow:hidden;
+    transition:width .45s cubic-bezier(.3,.8,.2,1),height .45s cubic-bezier(.3,.8,.2,1);
+}
+body.nao-autenticado .notif-canto{ display:none !important; }
+.notif-canto:hover,.notif-canto.aberta,.notif-canto:focus-within{ --D:440px; }
+.nc-gw{ position:absolute; right:calc(var(--D)/-2); bottom:calc(var(--D)/-2); width:var(--D); height:var(--D); transition:all .45s cubic-bezier(.3,.8,.2,1); }
+.nc-gb{ display:block; width:100%; height:100%; filter:drop-shadow(0 10px 22px #0c163066); animation:nc-giro 35s linear infinite; }
+@keyframes nc-giro{ to{ transform:rotate(360deg); } }
+.nc-no{
+    --b:66px;
+    position:absolute; width:var(--b); height:var(--b);
+    right:calc(var(--D)*.212 - var(--b)/2); bottom:calc(var(--D)*.212 - var(--b)/2);
+    border-radius:50%; border:1.5px solid #ffffff55; background:#0c1630e6; color:#dbe5fb; cursor:pointer;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; text-align:center; padding:4px;
+    font-family:inherit; font-weight:700; font-size:9.5px; line-height:1.1;
+    box-shadow:0 6px 14px #0c163055; opacity:0; pointer-events:none; scale:.4;
+    transition:right .45s cubic-bezier(.3,.8,.2,1),bottom .45s cubic-bezier(.3,.8,.2,1),opacity .3s,scale .3s,background .2s,color .2s;
+}
+.nc-no b{ font-size:17px; line-height:1; }
+.nc-no small{ font-size:9px; font-weight:600; opacity:.9; }
+.nc-no.nc-sino{ opacity:1; scale:1; pointer-events:auto; background:#fff; color:#0c1630; border-color:#fff; box-shadow:0 0 0 5px #ffffff55; font-size:24px; }
+.nc-total{ position:absolute; top:-3px; left:-3px; min-width:22px; height:22px; padding:0 6px; border-radius:999px; background:#F5B335; color:#0c1630; font-size:11px; font-weight:800; display:flex; align-items:center; justify-content:center; border:2px solid #fff; }
+.nc-total.alerta{ background:#dc2626; color:#fff; }
+.nc-total[hidden]{ display:none; }
+.notif-canto:hover .nc-no,.notif-canto.aberta .nc-no,.notif-canto:focus-within .nc-no{
+    right:calc(var(--D)*var(--cx) - var(--b)/2); bottom:calc(var(--D)*var(--cy) - var(--b)/2);
+    opacity:1; scale:1; pointer-events:auto; transition-delay:calc(var(--j)*35ms);
+}
+.nc-no:not(.nc-sino):hover,.nc-no:not(.nc-sino):focus-visible{ background:#1b3577; color:#fff; scale:1.08; outline:none; }
+.nc-no:focus-visible{ outline:2px solid #fff; outline-offset:3px; }
+.nc-no.alerta{ border-color:#f87171; box-shadow:0 0 0 4px #dc262666; }
+.nc-no.zero b{ opacity:.6; }
+.nc-novo{ position:absolute; top:3px; right:9px; width:10px; height:10px; border-radius:50%; background:#dc2626; border:1.5px solid #fff; }
+@media (prefers-reduced-motion:reduce){ .nc-gb{ animation:none !important; } .notif-canto,.nc-gw,.nc-no{ transition:none !important; } }
+.notif-tarefa{ padding: 9px 8px; border-radius: 8px; cursor: pointer; }
+.notif-tarefa:hover{ background: var(--cor-fundo-suave, rgba(0,0,0,.04)); }
+.notif-tarefa .tt{ font-size: 13.5px; font-weight: 600; }
+.notif-tarefa .ts{ font-size: 12px; color: var(--cor-texto-suave); margin-top: 1px; }
+.notif-tarefa .ts .atras{ color: #dc2626; font-weight: 700; }
+/* painel: topo marinho como o cabeçalho */
+.notif-painel .notif-topo{ background:#0c1630; color:#fff; border-radius:14px 14px 0 0; border-bottom-color:#0c1630; }
+.notif-painel .notif-topo h3::before{ content:"🔔 "; }
+.notif-painel .notif-ativar{ border-color:#F5B335; color:#F5B335; }
 `;
 
+// 30/11: reagendadas saíram do quadro (o usuário não quer); ficam comerciais em aberto + minhas tarefas em aberto
 const NOTIF_GRUPOS = [
-    { id: "reagendadas", rotulo: "Reagendadas hoje", icone: "↻", dica: "OS que os técnicos reagendaram hoje" },
-    { id: "comerciais",  rotulo: "Comerciais em aberto", icone: "🏢", dica: "OS de clientes comerciais (PJ) ainda em aberto" }
+    { id: "comerciais",  rotulo: "Comerciais em aberto", icone: "🏢", dica: "OS de clientes comerciais (PJ) ainda em aberto" },
+    { id: "tarefas",     rotulo: "Minhas tarefas em aberto", icone: "📋", dica: "Tarefas designadas para você (Gestão do COP › Tarefas)" }
 ];
 const NOTIF_PREVIA = 6;
 const NOTIF_TETO = 300;
@@ -95,9 +145,7 @@ function conteudoGrupoNotif(grupo, oss, novas = 0) {
 }
 
 async function renderizarNotificacoes() {
-    const botao = document.getElementById("btnNotificacoes");
-    if (!botao) return;
-    botao.hidden = false;
+    criarDockNotif();
 
     try {
         notifCache = await calcularNotificacoes();
@@ -120,8 +168,89 @@ function salvarVistos(v) { try { localStorage.setItem(NOTIF_VISTOS_CHAVE, JSON.s
 function diaIsoHoje() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
 
 function atualizarBadgeNotif(n) {
-    const badge = document.getElementById("badgeNotificacoes");
-    if (badge) { badge.textContent = n > 99 ? "99+" : n; badge.hidden = !n; }
+    notifNovasCom = n;
+    atualizarDockNotif();
+}
+let notifNovasCom = 0;
+const notifTarefas = () => (typeof window.tarefasMinhasAbertas === "function" ? window.tarefasMinhasAbertas() : []);
+
+// engrenagem dourada (mesmo desenho da do menu: gradiente dourado, miolo marinho)
+function nfEngrenagem(dentes) {
+    const pts = [], passo = 360 / dentes, rad = g => g * Math.PI / 180, pt = (r, g) => `${(r * Math.cos(rad(g))).toFixed(1)},${(r * Math.sin(rad(g))).toFixed(1)}`;
+    for (let k = 0; k < dentes; k++) {
+        const a = k * passo, w = passo / 4;
+        pts.push(pt(96, a - w * 1.35), pt(118, a - w * .8), pt(118, a + w * .8), pt(96, a + w * 1.35));
+    }
+    return `<svg class="nc-gb" viewBox="-120 -120 240 240" aria-hidden="true"><defs><linearGradient id="ncGrad" gradientUnits="userSpaceOnUse" x1="-120" y1="-120" x2="120" y2="120"><stop offset="0" stop-color="#ffd47a"/><stop offset="1" stop-color="#c98a12"/></linearGradient></defs><polygon points="${pts.join(" ")}" fill="url(#ncGrad)" stroke="#ffffff55" stroke-width="2" stroke-linejoin="round"/><circle r="80" fill="none" stroke="#ffffff40" stroke-width="2" stroke-dasharray="3 7"/><circle r="34" fill="#0c1630" stroke="#ffffff55" stroke-width="3"/><circle r="12" fill="#F5B335"/></svg>`;
+}
+const notifTemHover = () => window.matchMedia && window.matchMedia("(hover: hover)").matches;
+
+function criarDockNotif() {
+    let dock = document.getElementById("notifDock");
+    if (dock) return dock;
+    dock = document.createElement("nav");
+    dock.id = "notifDock";
+    dock.className = "notif-canto";
+    dock.setAttribute("aria-label", "Notificações");
+    // posições em leque (20° e 70°), como as abas da engrenagem da esquerda; o sino fica no meio (45°)
+    const p = g => `--cx:${(Math.cos(g * Math.PI / 180) * .40).toFixed(4)};--cy:${(Math.sin(g * Math.PI / 180) * .40).toFixed(4)}`;
+    dock.innerHTML = `<div class="nc-gw">${nfEngrenagem(6)}</div>
+        <button type="button" class="nc-no nc-sino" data-nc="painel" style="--cx:.212;--cy:.212;--j:0" title="Notificações" aria-haspopup="true" aria-expanded="false">🔔<span class="nc-total" hidden></span></button>
+        <button type="button" class="nc-no" data-nc="comerciais" style="${p(20)};--j:1" title="Comerciais em aberto — ver todas"><b data-nc-n="com">0</b><small>Comerciais</small></button>
+        <button type="button" class="nc-no" data-nc="tarefas" style="${p(70)};--j:2" title="Minhas tarefas em aberto — abrir Tarefas"><b data-nc-n="tar">0</b><small>Tarefas</small></button>`;
+    document.body.appendChild(dock);
+    // toque (sem mouse): o 1º toque abre o leque, como a engrenagem da esquerda
+    dock.addEventListener("click", e => { if (!notifTemHover() && !dock.classList.contains("aberta")) { dock.classList.add("aberta"); e.stopPropagation(); e.preventDefault(); } }, true);
+    document.addEventListener("click", e => { if (!dock.contains(e.target)) dock.classList.remove("aberta"); });
+    dock.querySelectorAll("[data-nc]").forEach(b => b.addEventListener("click", e => {
+        e.stopPropagation();
+        const qual = b.dataset.nc;
+        dock.classList.remove("aberta");
+        if (qual === "painel") alternarPainelNotif();
+        else if (qual === "comerciais") { fecharPainelNotif(); if (notifCache) { marcarSinoVisto(notifCache); abrirPopupNotif("comerciais"); } }
+        else { fecharPainelNotif(); if (typeof mostrarSecao === "function") mostrarSecao("tarefas"); }
+        b.blur();
+    }));
+    atualizarDockNotif();
+    posicionarDockNotif();
+    return dock;
+}
+
+function atualizarDockNotif() {
+    const dock = document.getElementById("notifDock");
+    if (!dock) return;
+    const com = notifCache ? notifCache.comerciais.length : 0;
+    const tars = notifTarefas(), atras = tars.filter(t => typeof window.tarefaAtrasada === "function" && window.tarefaAtrasada(t)).length;
+    const total = com + tars.length;
+    const selo = dock.querySelector(".nc-total");
+    selo.hidden = !total;
+    selo.textContent = total > 99 ? "99+" : total;
+    selo.classList.toggle("alerta", atras > 0);
+    selo.title = `${com} comerciais em aberto · ${tars.length} tarefa(s) sua(s) em aberto${atras ? ` (${atras} atrasada${atras > 1 ? "s" : ""})` : ""}`;
+    const bCom = dock.querySelector('[data-nc="comerciais"]'), bTar = dock.querySelector('[data-nc="tarefas"]');
+    bCom.querySelector("b").textContent = com > 999 ? "999+" : com.toLocaleString("pt-BR");
+    bCom.classList.toggle("zero", !com);
+    bCom.querySelector(".nc-novo")?.remove();
+    if (notifNovasCom > 0) bCom.insertAdjacentHTML("beforeend", `<span class="nc-novo" title="${notifNovasCom} nova(s)"></span>`);
+    bTar.querySelector("b").textContent = tars.length;
+    bTar.classList.toggle("zero", !tars.length);
+    bTar.classList.toggle("alerta", atras > 0);
+    bTar.title = `Minhas tarefas em aberto${atras ? ` — ${atras} atrasada${atras > 1 ? "s" : ""}` : ""} — abrir Tarefas`;
+    dock.setAttribute("aria-label", `Notificações: ${com} comerciais em aberto, ${tars.length} tarefas em aberto`);
+}
+
+// sobe se o botão de filtro do celular (.filtro-flutuante) estiver no canto direito
+function posicionarDockNotif() {
+    const dock = document.getElementById("notifDock");
+    if (!dock) return;
+    let baixo = 0;
+    document.querySelectorAll(".filtro-flutuante").forEach(el => {
+        const cs = getComputedStyle(el);
+        if (el.hidden || cs.display === "none" || cs.visibility === "hidden" || cs.position !== "fixed") return;
+        const r = el.getBoundingClientRect();
+        if (r.height && r.right >= window.innerWidth - 40) baixo = Math.max(baixo, Math.round(window.innerHeight - r.top) + 6);
+    });
+    if (dock.style.bottom !== `${baixo}px`) dock.style.bottom = `${baixo}px`;
 }
 
 function dispararAviso(titulo, corpo, tag) {
@@ -136,7 +265,7 @@ function notifNovos(cache) {
     const v = carregarVistos();
     const reag = v.reag || {}, com = v.com || {};
     return {
-        reag: cache.reagendadas.filter(o => !reag[o.id]),
+        reag: [],
         com: cache.comerciais.filter(o => !com[o.id])
     };
 }
@@ -158,7 +287,7 @@ function notifProcessar(cache) {
     }
 
     const novos = notifNovos(cache);
-    atualizarBadgeNotif(novos.reag.length + novos.com.length);
+    atualizarBadgeNotif(novos.com.length);
 
     const popar = cache.comerciais.filter(o => !v.popped[o.id]);
     if (popar.length && ("Notification" in window) && Notification.permission === "granted") {
@@ -207,9 +336,21 @@ function preencherPainelNotif() {
     if (!painel || !notifCache) return;
     const corpo = painel.querySelector(".notif-corpo");
     const novos = notifNovos(notifCache);
-    const reag = conteudoGrupoNotif(NOTIF_GRUPOS[0], notifCache.reagendadas, novos.reag.length);
-    const com = conteudoGrupoNotif(NOTIF_GRUPOS[1], notifCache.comerciais, novos.com.length);
-    corpo.innerHTML = (reag + com) || `<p class="notif-vazio">Nada pendente por aqui. 🎉</p>`;
+    const com = conteudoGrupoNotif(NOTIF_GRUPOS[0], notifCache.comerciais, novos.com.length);
+    const tars = notifTarefas();
+    const atrasadaT = t => typeof window.tarefaAtrasada === "function" && window.tarefaAtrasada(t);
+    const dBR = iso => iso ? iso.slice(0, 10).split("-").reverse().slice(0, 2).join("/") : "";
+    const tar = tars.length ? `
+      <div class="notif-grupo-titulo">${NOTIF_GRUPOS[1].icone} ${NOTIF_GRUPOS[1].rotulo} <span class="escala-pilula">${tars.length}</span></div>
+      <ul class="notif-lista">${tars.slice(0, NOTIF_PREVIA).map(t => `
+        <li class="notif-tarefa" data-notif-tarefa title="Abrir minhas tarefas">
+          <div class="tt">${escaparHtml(t.titulo)}</div>
+          <div class="ts">${t.status === "andamento" ? "Em andamento" : "Pendente"}${t.prazo ? ` · <span class="${atrasadaT(t) ? "atras" : ""}">prazo ${dBR(t.prazo)}${atrasadaT(t) ? " (atrasada)" : ""}</span>` : ""}${t.prioridade === "alta" ? " · prioridade alta" : ""} · de ${escaparHtml(t.criado_por_nome || "—")}</div>
+        </li>`).join("")}</ul>
+      ${tars.length > NOTIF_PREVIA ? `<button type="button" class="notif-vertodas" data-notif-tarefa>ver todas as ${tars.length}</button>` : ""}` : "";
+    corpo.innerHTML = (com + tar) || `<p class="notif-vazio">Nada pendente por aqui. 🎉</p>`;
+    corpo.querySelectorAll("[data-notif-tarefa]").forEach(el =>
+        el.addEventListener("click", () => { fecharPainelNotif(); if (typeof mostrarSecao === "function") mostrarSecao("tarefas"); }));
 
     corpo.querySelectorAll("[data-notif-os]").forEach(li =>
         li.addEventListener("click", () => { abrirTimelineIxc(li.dataset.notifOs, notifCache); fecharPainelNotif(); }));
@@ -218,12 +359,12 @@ function preencherPainelNotif() {
 }
 
 function posicionarPainelNotif() {
-    const botao = document.getElementById("btnNotificacoes");
+    const dock = document.getElementById("notifDock");
     const painel = document.getElementById("notifPainel");
-    if (!botao || !painel) return;
-    const r = botao.getBoundingClientRect();
-    painel.style.top = `${Math.round(r.bottom + 8)}px`;
-    painel.style.right = `${Math.round(window.innerWidth - r.right)}px`;
+    if (!dock || !painel) return;
+    // acima da engrenagem fechada (105 + 12 px), alinhado à direita
+    painel.style.bottom = `${(parseInt(dock.style.bottom, 10) || 0) + 125}px`;
+    painel.style.right = "16px";
 }
 
 function abrirPainelNotif() {
@@ -235,7 +376,7 @@ function abrirPainelNotif() {
         painel.innerHTML = `
             <div class="notif-topo"><h3>Notificações</h3><button type="button" class="notif-ativar" id="notifAtivar" hidden>Ativar avisos no navegador</button></div>
             <div class="notif-corpo"></div>
-            <div class="notif-rodape">Pop-up do navegador só pras comerciais · reagendadas aparecem aqui (dados do robô, de hora em hora)</div>`;
+            <div class="notif-rodape">Pop-up do navegador só pras comerciais · comerciais pelos dados do robô, tarefas em Gestão do COP › Tarefas</div>`;
         document.body.appendChild(painel);
         painel.querySelector("#notifAtivar").addEventListener("click", () => {
             if (!("Notification" in window)) return;
@@ -250,13 +391,13 @@ function abrirPainelNotif() {
     marcarSinoVisto(notifCache);
     posicionarPainelNotif();
     requestAnimationFrame(() => painel.classList.add("aberto"));
-    document.getElementById("btnNotificacoes")?.setAttribute("aria-expanded", "true");
+    document.querySelector("#notifDock .nc-sino")?.setAttribute("aria-expanded", "true");
 }
 
 function fecharPainelNotif() {
     const painel = document.getElementById("notifPainel");
     if (painel) painel.classList.remove("aberto");
-    document.getElementById("btnNotificacoes")?.setAttribute("aria-expanded", "false");
+    document.querySelector("#notifDock .nc-sino")?.setAttribute("aria-expanded", "false");
 }
 
 function alternarPainelNotif() {
@@ -268,8 +409,8 @@ function alternarPainelNotif() {
 function abrirPopupNotif(grupoId) {
     document.querySelector(".notif-popup-fundo")?.remove();
     const grupo = NOTIF_GRUPOS.find(g => g.id === grupoId);
-    const oss = (grupoId === "reagendadas" ? notifCache.reagendadas : notifCache.comerciais).slice(0, NOTIF_TETO);
-    const total = (grupoId === "reagendadas" ? notifCache.reagendadas : notifCache.comerciais).length;
+    const oss = notifCache.comerciais.slice(0, NOTIF_TETO);
+    const total = notifCache.comerciais.length;
     const linhas = oss.map(o => {
         const assunto = typeof ixcAssuntoCurto === "function" ? ixcAssuntoCurto(o.assunto) : (o.assunto || "—");
         return `
@@ -306,19 +447,21 @@ function registrarNotificacoes() {
     estilo.textContent = NOTIF_CSS;
     document.head.appendChild(estilo);
 
-    const botao = document.getElementById("btnNotificacoes");
-    if (botao) {
-        botao.setAttribute("aria-haspopup", "true");
-        botao.setAttribute("aria-expanded", "false");
-        botao.addEventListener("click", e => { e.stopPropagation(); alternarPainelNotif(); });
-    }
+    // o sino do cabeçalho fica escondido (CSS); o quadro do canto nasce no 1º renderizarNotificacoes (após o login)
+    document.addEventListener("tarefas-atualizadas", () => {
+        if (!document.getElementById("notifDock") && window.APP && APP.usuario) criarDockNotif();
+        atualizarDockNotif();
+        const painel = document.getElementById("notifPainel");
+        if (painel && painel.classList.contains("aberto")) preencherPainelNotif();
+    });
+    setInterval(posicionarDockNotif, 1500);
 
     document.addEventListener("click", e => {
         const painel = document.getElementById("notifPainel");
-        if (painel && painel.classList.contains("aberto") && !painel.contains(e.target) && e.target.closest("#btnNotificacoes") === null) fecharPainelNotif();
+        if (painel && painel.classList.contains("aberto") && !painel.contains(e.target) && e.target.closest("#notifDock") === null) fecharPainelNotif();
     });
     document.addEventListener("keydown", e => { if (e.key === "Escape") fecharPainelNotif(); });
-    window.addEventListener("resize", posicionarPainelNotif);
+    window.addEventListener("resize", () => { posicionarDockNotif(); posicionarPainelNotif(); });
 
     setInterval(notifChecarNovidade, 5 * 60 * 1000);
 }

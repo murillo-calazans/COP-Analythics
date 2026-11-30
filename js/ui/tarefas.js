@@ -100,8 +100,13 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
         } finally {
             T.carregando = false;
             atualizarSelo();
+            document.dispatchEvent(new CustomEvent("tarefas-atualizadas"));   // quadro de notificações (notificacoes.js)
         }
     }
+    // 30/11: as minhas tarefas em aberto, para o quadro de notificações do canto
+    window.tarefasMinhasAbertas = () => (T.lista || []).filter(t => t.responsavel_id === eu() && aberta(t))
+        .sort((a, b) => (atrasada(b) - atrasada(a)) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
+    window.tarefaAtrasada = atrasada;
 
     function atualizarSelo() {
         const n = (T.lista || []).filter(t => t.responsavel_id === eu() && aberta(t)).length;
