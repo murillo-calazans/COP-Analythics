@@ -90,6 +90,10 @@
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>
                 Operação hoje
             </button>
+            <button data-secao="tarefas">
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                Tarefas
+            </button>
 
 
 
@@ -373,6 +377,17 @@
             </div>
         </div>
         <div id="opHojeConteudo"></div>
+    </section>
+
+    <!-- COP > Tarefas (js/ui/tarefas.js, tabela tarefas): admin/editor designam, cada colaborador vê e marca as suas. -->
+    <section id="secao-tarefas" class="secao">
+        <div class="dashboard-cabecalho">
+            <div>
+                <h2>Tarefas</h2>
+                <p>Tarefas designadas para cada colaborador — marque em andamento ou concluída</p>
+            </div>
+        </div>
+        <div id="tarefasConteudo"></div>
     </section>
 
     <section id="secao-clientes-cto" class="secao">
@@ -726,7 +741,8 @@
 <script src="js/ui/escalacontatos.js"></script>
 <script src="js/ui/escalacapacidade.js"></script>
 <script src="js/ui/escalaterceiras.js"></script>
-<script src="js/ui/acompanhamentocop.js?v=3"></script>
+<script src="js/ui/acompanhamentocop.js?v=4"></script>
+<script src="js/ui/tarefas.js?v=3"></script>
 <script src="js/agendador/motor.js?v=36"></script>
 <script src="js/ui/agendaixc.js"></script>
 <script src="js/ui/gestaocop.js"></script>

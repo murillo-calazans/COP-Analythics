@@ -113,7 +113,35 @@
     }
 
     // ---------- grupos ----------
-    const grupos = () => (est.cfg && est.cfg.grupos) || [];
+    // 30/11: coberturas de folga — num período, os técnicos de um grupo passam para outro grupo.
+    // grupos() já devolve os grupos "do dia" (com os emprestados); o editor usa gruposBase().
+    const gruposBase = () => (est.cfg && est.cfg.grupos) || [];
+    let efCache = { cfg: null, k: "", v: [] };
+    function gruposDoDia(dia) {
+        const k = `${dia}|${est.cobVer || 0}`;
+        if (efCache.cfg === est.cfg && efCache.k === k) return efCache.v;
+        const gs = gruposBase().map(g => ({ ...g, tecnicos: [...(g.tecnicos || [])], cidades: [...(g.cidades || [])], setores: [...(g.setores || [])], recebe: [], cede: [] }));
+        for (const c of est.cob || []) {
+            if (!(c.inicio <= dia && dia <= c.fim)) continue;
+            const src = gs.find(g => g.nome === c.de), tgt = gs.find(g => g.nome === c.para);
+            if (!src || !tgt || src === tgt) continue;
+            const quer = Array.isArray(c.tecnicos) && c.tecnicos.length ? new Set(c.tecnicos) : null;
+            const vao = src.tecnicos.filter(t => !quer || quer.has(chaveTec(t)));
+            if (!vao.length) continue;
+            src.tecnicos = src.tecnicos.filter(t => !vao.includes(t));
+            tgt.tecnicos.push(...vao);
+            const todos = !src.tecnicos.length;      // grupo inteiro: cidades e setores (terceiras) vão junto
+            if (todos) { tgt.cidades.push(...src.cidades); tgt.setores.push(...src.setores); src.cidades = []; src.setores = []; }
+            tgt.recebe.push({ de: src.nome, tecs: vao, todos, motivo: c.motivo || "" });
+            src.cede.push({ para: tgt.nome, tecs: vao, todos, motivo: c.motivo || "" });
+        }
+        efCache = { cfg: est.cfg, k, v: gs };
+        return gs;
+    }
+    const grupos = () => gruposDoDia(isoDia(diaAlvo()));
+    const gruposHoje = () => gruposDoDia(isoDia(new Date()));
+    const emprestadoDe = (g, t) => ((g && g.recebe) || []).find(r => r.tecs.includes(t));
+    const nomeCurtoGrupo = n => String(n || "").replace(/^grupo\s+/i, "");
     function indices() {
         const tecGrupo = new Map(), setorGrupo = new Map(), nomeTec = new Map();
         grupos().forEach((g, gi) => {
@@ -257,7 +285,7 @@
         const corpo = est.aba === "timeline"
             ? `<div class="acp-principal">${htmlAbas(D, filtraTec)}</div>`
             : `<div class="acp-colunas">${htmlTecnicos(D)}<div class="acp-principal">${htmlAbas(D, filtraTec)}</div></div>`;
-        alvo.innerHTML = htmlTopo(D) + htmlKpis(D) + corpo + `<p class="acp-diag">${esc(diag)}</p>`;
+        alvo.innerHTML = htmlTopo(D) + (est.cobAberto && podeVerTodos() ? htmlCob() : "") + htmlKpis(D) + corpo + `<p class="acp-diag">${esc(diag)}</p>`;
         ligar(alvo, D);
         if (est.aba === "timeline" && est.diaOffset === 0) {
             if (est.tl && est.tl.dados) desenharTimeline();
@@ -287,7 +315,7 @@
     function htmlTopo({ g }) {
         const atualizado = est.cache.geradoEm ? new Date(est.cache.geradoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
         const sel = podeTrocarGrupo()
-            ? `<select class="acp-sel" data-ac-grupo aria-label="Grupo">${podeVerTodos() ? `<option value="${TODOS}" ${ehTodos() ? "selected" : ""}>Todos os grupos — todas as OS</option>` : ""}${grupos().map((x, i) => `<option value="${i}" ${i === est.grupo ? "selected" : ""}>${esc(x.nome)} — ${esc(x.responsavel || "")}${i === grupoDoUsuario() ? " (seu grupo)" : ""}</option>`).join("")}</select>`
+            ? `<select class="acp-sel" data-ac-grupo aria-label="Grupo">${podeVerTodos() ? `<option value="${TODOS}" ${ehTodos() ? "selected" : ""}>Todos os grupos — todas as OS</option>` : ""}${grupos().map((x, i) => `<option value="${i}" ${i === est.grupo ? "selected" : ""}>${esc(x.nome)} — ${esc(x.responsavel || "")}${i === grupoDoUsuario() ? " (seu grupo)" : ""}${x.cede.some(c => c.todos) ? ` (folga → ${esc(nomeCurtoGrupo(x.cede[0].para))})` : x.recebe.length ? ` (+ ${esc(x.recebe.map(r => nomeCurtoGrupo(r.de)).join(", "))})` : ""}</option>`).join("")}</select>`
             : `<strong class="acp-grupo-nome">${esc(g.nome)}</strong>`;
         return `
           ${est.aviso ? `<div class="acp-aviso ${est.aviso.erro ? "erro" : ""}">${esc(est.aviso.texto)}</div>` : ""}
@@ -296,6 +324,7 @@
               ${sel}
               <select class="acp-sel" data-ac-cidade aria-label="Cidade"><option value="">Todas as cidades</option>${(est.cidadesOpc || []).map(c => `<option ${norm(c) === norm(est.cidade) ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
               <span class="acp-suave">${g.todos ? `<b>${grupos().length} grupos</b> · todas as OS agendadas do dia` : `Responsável: <b>${esc(g.responsavel || "—")}</b>${g.turno ? ` · ${esc(g.turno)}` : ""}`}</span>
+              ${htmlAvisoCob(g)}
             </div>
             <div class="acp-dia">
               <button type="button" class="acp-seta" data-ac-dia="-1" aria-label="Dia anterior">‹</button>
@@ -307,6 +336,7 @@
             <div class="acp-acoes">
               ${atualizado ? `<span class="acp-suave">IXC às ${atualizado}</span>` : ""}
               <button type="button" class="acp-btn" data-ac-recarregar title="Buscar de novo">↻</button>
+              ${podeVerTodos() ? `<button type="button" class="acp-btn ${est.cobAberto ? "on" : ""}" data-ac-cob title="Folga: num dia, os técnicos de um grupo passam para outro">⇄ Coberturas${(est.cob || []).filter(c => c.fim >= isoDia(new Date())).length ? ` <b>${(est.cob || []).filter(c => c.fim >= isoDia(new Date())).length}</b>` : ""}</button>` : ""}
               ${podeEditar() ? `<button type="button" class="acp-btn" data-ac-editar>⚙ Grupos</button>` : ""}
             </div>
           </div>`;
@@ -333,7 +363,7 @@
             return `<li class="acp-tec ${est.tec === chave ? "on" : ""}">
                 <button type="button" class="acp-tec-nome" data-ac-tec="${esc(chave)}" title="Filtrar as OS deste técnico">
                   <span class="acp-ponto ${campo ? "campo" : nAg ? "agenda" : ""}" title="${campo ? `Em ${esc(campo.status.toLowerCase())} na OS ${esc(campo.id)}` : ""}"></span>
-                  <b>${esc(curto(t.nome))}</b>
+                  <b>${esc(curto(t.nome))}</b>${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
                   <span class="acp-suave">${esc([g.todos ? nomeGrupoDoTec(t) : "", t.cidade, t.equipe].filter(Boolean).join(" · "))}${t.dupla ? ` · dupla ${esc(curto(t.dupla))}` : ""}</span>
                 </button>
                 <span class="acp-tec-num">${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
@@ -586,6 +616,7 @@
         on("[data-ac-os]", "click", e => { e.preventDefault(); abrirHistorico(e.currentTarget.dataset.acOs); });
         on("[data-ac-recarregar]", "click", async () => { if (est.tl) await carregarTimeline(); await carregarObs(); carregarOs(true); });
         on("[data-ac-editar]", "click", () => { est.editando = true; est.aviso = null; render(); });
+        ligarCob(alvo, on);
         on("[data-ac-obs]", "click", e => { e.stopPropagation(); est.obsEditando = e.currentTarget.dataset.acObs; render(); const i = alvo.querySelector("[data-ac-obs-input]"); if (i) { i.focus(); i.select(); } });
         on("[data-ac-obs-cancelar]", "click", () => { est.obsEditando = null; render(); });
         const salvarObsDaTela = async () => {
@@ -612,7 +643,7 @@
         return `<div class="acp-card acp-form">
             <p class="acp-suave">Um bloco por grupo. <b>Logins</b> = e-mails de quem entra no site e vê este grupo. <b>Setores</b> = OS desse setor são do grupo (terceiras). <b>Cidades</b> = OS da cidade sem técnico de nenhum grupo também aparecem.<br>
             Técnicos: um por linha — <code>ID IXC | Nome | Cidade | Equipe | Telefone | Dupla</code>.</p>
-            ${grupos().map((g, i) => `<fieldset class="acp-gform" data-ac-g="${i}">
+            ${gruposBase().map((g, i) => `<fieldset class="acp-gform" data-ac-g="${i}">
               <div class="acp-grid">
                 <label>Nome do grupo<input data-f="nome" value="${esc(g.nome)}"></label>
                 <label>Responsável<input data-f="responsavel" value="${esc(g.responsavel || "")}"></label>
@@ -678,6 +709,7 @@
             est.obs = new Map((data || []).map(r => [String(r.os_id).split("|").slice(2).join("|"), r]));
         } catch (e) { console.warn("Acompanhamento COP / observações:", e.message || e); est.obs = est.obs || new Map(); }
         est.obsDia = dia;
+        await carregarCoberturas();
         if (!est.obsLimpo) {   // apaga as de dias anteriores (zera todo dia)
             est.obsLimpo = true;
             supabaseClient.from("os_anotacoes").delete().like("os_id", `${OBS_PREF}%`).lt("os_id", `${OBS_PREF}${isoDia(new Date())}`).then(() => {}, () => {});
@@ -707,6 +739,100 @@
         return `<button type="button" class="acp-obs-tec" data-ac-obs="${esc(k)}" title="Clique para editar ou apagar">📝 ${esc(ob.texto)} <span class="acp-suave">— ${esc(curto(ob.autor || ""))} ${quando}</span></button>`;
     }
 
+    // ---------- coberturas de folga (30/11) ----------
+    // Ex.: dia 05/12 a Letícia folga → os técnicos do Grupo Letícia ficam com o Grupo Rayane.
+    // Guardadas em os_anotacoes (admin e editor gravam; configuracoes_app é só admin) com a chave
+    // "grupocob|<fim>|<id>" e o texto em JSON {de, para, inicio, fim, tecnicos[], motivo}. Vencidas há 7 dias são apagadas.
+    const COB_PREF = "grupocob|";
+    async function carregarCoberturas() {
+        try {
+            const { data, error } = await supabaseClient.from("os_anotacoes").select("os_id, texto, autor, atualizado_em").like("os_id", `${COB_PREF}%`);
+            if (error) throw error;
+            const lidas = (data || []).map(r => { try { return { ...JSON.parse(r.texto), chave: r.os_id, autor: r.autor }; } catch { return null; } })
+                .filter(c => c && c.de && c.para && c.inicio && c.fim);
+            const corte = isoDia(new Date(Date.now() - 7 * 86400000));
+            const velhas = lidas.filter(c => c.fim < corte);
+            if (velhas.length) supabaseClient.from("os_anotacoes").delete().in("os_id", velhas.map(c => c.chave)).then(() => {}, () => {});
+            est.cob = lidas.filter(c => c.fim >= corte).sort((a, b) => a.inicio.localeCompare(b.inicio) || a.de.localeCompare(b.de));
+        } catch (e) { console.warn("Acompanhamento COP / coberturas:", e.message || e); est.cob = est.cob || []; }
+        est.cobVer = (est.cobVer || 0) + 1;
+    }
+    const dBR = iso => iso ? iso.split("-").reverse().slice(0, 2).join("/") : "";
+    const periodoCob = c => c.inicio === c.fim ? dBR(c.inicio) : `${dBR(c.inicio)} a ${dBR(c.fim)}`;
+    function htmlAvisoCob(g) {
+        if (!g || g.todos) return "";
+        const p = [];
+        for (const c of g.cede || []) p.push(`<span class="acp-cob-aviso">⇄ ${c.todos ? "Os técnicos deste grupo estão" : `${c.tecs.length} técnico${c.tecs.length > 1 ? "s" : ""} (${esc(c.tecs.map(t => curto(t.nome)).join(", "))}) ${c.tecs.length > 1 ? "estão" : "está"}`} com o <b>${esc(c.para)}</b> neste dia${c.motivo ? ` — ${esc(c.motivo)}` : ""}</span>`);
+        for (const r of g.recebe || []) p.push(`<span class="acp-cob-aviso">⇄ Neste dia o grupo também cobre ${r.todos ? `o <b>${esc(r.de)}</b>` : `${r.tecs.length} técnico${r.tecs.length > 1 ? "s" : ""} do <b>${esc(r.de)}</b>`}${r.motivo ? ` — ${esc(r.motivo)}` : ""}</span>`);
+        return p.join("");
+    }
+    function htmlCob() {
+        const base = gruposBase(), hoje = isoDia(new Date());
+        const f = est.cobForm || (est.cobForm = { de: base[0] ? base[0].nome : "", para: base[1] ? base[1].nome : "", inicio: isoDia(diaAlvo()), fim: isoDia(diaAlvo()), motivo: "", tecs: null });
+        const gDe = base.find(g => g.nome === f.de);
+        const tecs = (gDe && gDe.tecnicos) || [];
+        const marcado = t => !f.tecs || f.tecs.includes(chaveTec(t));
+        const linhas = (est.cob || []).filter(c => c.fim >= hoje).map(c => `<tr>
+              <td><b>${periodoCob(c)}</b></td>
+              <td>${esc(c.de)} → <b>${esc(c.para)}</b></td>
+              <td>${Array.isArray(c.tecnicos) && c.tecnicos.length ? `${c.tecnicos.length} técnico${c.tecnicos.length > 1 ? "s" : ""}` : "Grupo inteiro"}</td>
+              <td>${esc(c.motivo || "")}</td>
+              <td class="acp-suave">${esc(curto(c.autor || ""))}</td>
+              <td><button type="button" class="acp-copiar" data-ac-cob-del="${esc(c.chave)}">Remover</button></td>
+            </tr>`).join("");
+        const opt = sel => base.map(g => `<option ${g.nome === sel ? "selected" : ""}>${esc(g.nome)}</option>`).join("");
+        return `<div class="acp-card acp-cob">
+            <div class="acp-card-tit">⇄ Coberturas de folga <span class="acp-suave" style="font-weight:400">— no período, os técnicos do grupo que folga aparecem no outro grupo (Acompanhamento, Timeline e Operação hoje)</span></div>
+            ${linhas ? `<div class="acp-tab-wrap"><table class="acp-tab"><thead><tr><th>Período</th><th>Grupo</th><th>Técnicos</th><th>Motivo</th><th>Por</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>` : `<p class="acp-suave">Nenhuma cobertura marcada de hoje em diante.</p>`}
+            <div class="acp-cob-form">
+              <label>Grupo que folga<select class="acp-sel" data-cob="de">${opt(f.de)}</select></label>
+              <label>Técnicos vão para<select class="acp-sel" data-cob="para">${opt(f.para)}</select></label>
+              <label>De<input type="date" data-cob="inicio" value="${esc(f.inicio)}" min="${hoje}"></label>
+              <label>Até<input type="date" data-cob="fim" value="${esc(f.fim)}" min="${hoje}"></label>
+              <label class="lg">Motivo<input data-cob="motivo" maxlength="120" value="${esc(f.motivo)}" placeholder="Ex.: folga da Letícia"></label>
+            </div>
+            <div class="acp-cob-tecs"><span class="acp-suave">Técnicos (desmarque quem não vai):</span>
+              ${tecs.map(t => `<label><input type="checkbox" data-cob-tec value="${esc(chaveTec(t))}" ${marcado(t) ? "checked" : ""}> ${esc(curto(t.nome))}</label>`).join("") || `<span class="acp-suave">Grupo sem técnicos.</span>`}
+            </div>
+            <div class="acp-acoes-form"><span class="acp-suave" data-cob-msg></span><span style="flex:1"></span>
+              <button type="button" class="acp-btn" data-ac-cob>Fechar</button>
+              <button type="button" class="acp-btn prim" data-ac-cob-salvar>Salvar cobertura</button></div>
+          </div>`;
+    }
+    function lerCobForm(alvo) {
+        const v = k => (alvo.querySelector(`[data-cob="${k}"]`) || {}).value || "";
+        const caixas = [...alvo.querySelectorAll("[data-cob-tec]")];
+        const marc = caixas.filter(c => c.checked).map(c => c.value);
+        return { de: v("de"), para: v("para"), inicio: v("inicio"), fim: v("fim"), motivo: v("motivo").trim(), tecs: marc.length === caixas.length ? null : marc };
+    }
+    function ligarCob(alvo, on) {
+        on("[data-ac-cob]", "click", () => { est.cobAberto = !est.cobAberto; render(); });
+        on('[data-cob="de"]', "change", () => { est.cobForm = { ...lerCobForm(alvo), tecs: null }; render(); });
+        on('[data-cob="inicio"]', "change", e => { const f = lerCobForm(alvo); if (f.fim < f.inicio) { const i = alvo.querySelector('[data-cob="fim"]'); if (i) i.value = f.inicio; } });
+        on("[data-ac-cob-del]", "click", async e => {
+            const b = e.currentTarget;
+            if (b.dataset.conf !== "1") { b.dataset.conf = "1"; b.textContent = "Confirmar remoção"; return; }
+            b.disabled = true;
+            const { error } = await supabaseClient.from("os_anotacoes").delete().eq("os_id", b.dataset.acCobDel);
+            est.aviso = error ? { texto: "Não removeu: " + error.message, erro: true } : { texto: "Cobertura removida." };
+            await carregarCoberturas(); render();
+        });
+        on("[data-ac-cob-salvar]", "click", async e => {
+            const f = lerCobForm(alvo), msg = alvo.querySelector("[data-cob-msg]");
+            const erro = !f.de || !f.para ? "Escolha os grupos." : f.de === f.para ? "Escolha dois grupos diferentes."
+                : !f.inicio || !f.fim ? "Preencha as datas." : f.fim < f.inicio ? "A data final é antes da inicial."
+                : f.tecs && !f.tecs.length ? "Marque pelo menos um técnico." : "";
+            if (erro) { msg.textContent = erro; return; }
+            e.currentTarget.disabled = true; msg.textContent = "Salvando…";
+            const reg = { de: f.de, para: f.para, inicio: f.inicio, fim: f.fim, motivo: f.motivo, tecnicos: f.tecs };
+            const { error } = await supabaseClient.from("os_anotacoes").insert({ os_id: `${COB_PREF}${f.fim}|${Date.now().toString(36)}`, texto: JSON.stringify(reg),
+                autor: APP?.usuario?.nome || APP?.usuario?.email || null, atualizado_em: new Date().toISOString() });
+            if (error) { msg.textContent = "Não salvou: " + error.message; e.currentTarget.disabled = false; return; }
+            est.cobForm = null; est.aviso = { texto: `Cobertura salva: ${f.de} → ${f.para} (${periodoCob(f)}).` };
+            await carregarCoberturas(); render();
+        });
+    }
+
     // ---------- carga ----------
     async function carregarCfg() {
         const { data, error } = await supabaseClient.from("configuracoes_app").select("valor").eq("chave", CHAVE).maybeSingle();
@@ -714,6 +840,7 @@
         const ok = data && data.valor && Array.isArray(data.valor.grupos) && data.valor.grupos.length;
         est.cfg = ok ? data.valor : { grupos: [] };
         est.cfgVazia = !ok;              // não guarda "sem grupo": a próxima abertura lê de novo
+        await carregarCoberturas();
     }
     async function carregarOs(forcar) {
         try {
@@ -771,6 +898,18 @@
 .acp-suave{color:var(--cor-texto-suave);font-size:.82rem;font-weight:400}
 .acp-aviso{padding:9px 12px;border-radius:10px;font-size:.88rem;background:#dcfce7;color:#15803d}
 .acp-aviso.erro{background:#fee2e2;color:#b91c1c}
+.acp-cob-aviso{display:block;margin-top:4px;font-size:.84rem;padding:5px 10px;border-radius:8px;background:#ede9fe;color:#5b21b6}
+html[data-tema="dark"] .acp-cob-aviso{background:#2e1065;color:#ddd6fe}
+.acp-cob-tag{font-size:.72rem;font-weight:600;padding:1px 7px;border-radius:999px;background:#ede9fe;color:#5b21b6;white-space:nowrap}
+html[data-tema="dark"] .acp-cob-tag{background:#2e1065;color:#ddd6fe}
+.acp-btn.on{border-color:var(--cor-primaria);color:var(--cor-primaria);font-weight:600}
+.acp-cob{display:flex;flex-direction:column;gap:12px}
+.acp-cob-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.acp-cob-form label{display:flex;flex-direction:column;gap:4px;font-size:.82rem;font-weight:600}
+.acp-cob-form input{font:inherit;font-weight:400;padding:7px 11px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-fundo);color:var(--cor-texto)}
+.acp-cob-form .lg{grid-column:span 2}
+.acp-cob-tecs{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:.86rem}
+.acp-cob-tecs label{display:flex;gap:5px;align-items:center;cursor:pointer}
 .acp-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .acp-kpi{padding:12px 16px;border:1px solid var(--cor-borda);border-radius:14px;background:var(--cor-fundo-card)}
 .acp-kpi span{display:block;font-size:.76rem;color:var(--cor-texto-suave);text-transform:uppercase;letter-spacing:.03em}
@@ -942,7 +1081,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     }
     function opModelo() {
         const linhas = est.tl.dados.linhasTec || [], usadas = new Set(), tecs = [];
-        const cad = grupos().flatMap((g, gi) => (g.tecnicos || []).map(t => ({ g, gi, t })));
+        const cad = gruposHoje().flatMap((g, gi) => (g.tecnicos || []).map(t => ({ g, gi, t })));
         for (const { g, gi, t } of cad) {
             const outros = new Set(cad.filter(x => x.t !== t).map(x => semSufixo(x.t.nome)));
             const blocos = [];
@@ -999,7 +1138,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     function opRender() {
         const alvo = $("opHojeConteudo");
         if (!alvo) return;
-        if (!grupos().length) { alvo.innerHTML = `<div class="acp-card acp-vazio">Nenhum grupo do COP configurado (Acompanhamento COP › ⚙ Grupos).</div>`; return; }
+        if (!gruposHoje().length) { alvo.innerHTML = `<div class="acp-card acp-vazio">Nenhum grupo do COP configurado (Acompanhamento COP › ⚙ Grupos).</div>`; return; }
         if (!est.tl || (!est.tl.dados && !est.tl.erro)) { alvo.innerHTML = `<div class="acp-card acp-vazio">Montando a operação de hoje…</div>`; return; }
         if (!est.tl.dados) { alvo.innerHTML = `<div class="acp-card acp-vazio">Não consegui ler a timeline do dia: ${esc(est.tl.erro)} <button type="button" class="acp-btn" data-op-recarregar>Tentar de novo</button></div>`; opLigar(alvo); return; }
 
@@ -1015,7 +1154,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const gruposVis = [...new Set(tecs.map(x => x.gi))].sort((a, b) => ((a < 0) - (b < 0)) || a - b);
         const htmlGrupo = gi => {
             const lista = tecs.filter(x => x.gi === gi).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-            const g = gi >= 0 ? grupos()[gi] : { nome: "Fora dos grupos", responsavel: "técnicos/terceiras sem grupo cadastrado" };
+            const g = gi >= 0 ? gruposHoje()[gi] : { nome: "Fora dos grupos", responsavel: "técnicos/terceiras sem grupo cadastrado" };
             const c = opConta(lista.flatMap(x => x.blocos));
             const tot = c.total || 1;
             const barra = ["fin", "fin-over", "exec", "desloc", "interr", "atras", "prev"].map(s => c[s] ? `<i class="${OP_SIT[s][1]}" style="width:${c[s] / tot * 100}%" title="${OP_SIT[s][0]}: ${c[s]}"></i>` : "").join("");
@@ -1023,7 +1162,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                 const cx = opConta(x.blocos), ag = opAgora(x), ini = x.blocos.find(b => b.tipo === "os");
                 const ob = obsOk && x.t && est.obs ? est.obs.get(chaveTec(x.t)) : null;
                 return `<tr class="${op.tec === x.chave ? "on" : ""}" data-op-tec="${esc(x.chave)}" title="Ver as OS deste técnico na lista completa">
-                  <td><b>${esc(x.nome)}</b><div class="acp-suave">${esc([x.cidade, x.t && x.t.equipe].filter(Boolean).join(" · "))}</div>${ob ? `<div class="op-obs">📝 ${esc(ob.texto)}</div>` : ""}</td>
+                  <td><b>${esc(x.nome)}</b>${x.gi >= 0 && emprestadoDe(gruposHoje()[x.gi], x.t) ? ` <span class="acp-cob-tag" title="Cobertura de hoje">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(gruposHoje()[x.gi], x.t).de))}</span>` : ""}<div class="acp-suave">${esc([x.cidade, x.t && x.t.equipe].filter(Boolean).join(" · "))}</div>${ob ? `<div class="op-obs">📝 ${esc(ob.texto)}</div>` : ""}</td>
                   <td><span class="op-agora ${ag.cls}">${esc(ag.txt)}</span></td>
                   <td class="op-n">${ini ? hora(ini.ini) : "—"}</td>
                   <td class="op-n"><b>${cx.final}</b>${cx.final ? `<div class="acp-suave">${cx.fin} no tempo${cx["fin-over"] ? ` · <span class="op-over">${cx["fin-over"]} passou</span>` : ""}</div>` : ""}</td>
@@ -1037,6 +1176,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                   <div><b class="op-grupo-nome">${esc(g.nome)}</b> <span class="acp-suave">${esc(g.responsavel || "")} · ${lista.length} técnico${lista.length === 1 ? "" : "s"}</span></div>
                   <div class="op-mini"><span><b>${c.final}</b> finalizadas</span><span class="fin"><b>${c.fin}</b> no tempo</span><span class="over"><b>${c["fin-over"]}</b> passaram</span><span class="exec"><b>${c.exec + c.desloc}</b> em campo</span><span class="interr"><b>${c.interr}</b> não concluídas</span><span class="prev"><b>${c.prev + c.atras}</b> faltam</span></div>
                 </div>
+                ${gi >= 0 ? htmlAvisoCob(g) : ""}
                 <div class="op-barra">${barra}</div>
                 <div class="acp-tab-wrap"><table class="acp-tab op-tab">
                   <thead><tr><th>Técnico</th><th>Como está agora</th><th>Começou</th><th>Finalizadas</th><th>Em campo</th><th>Não concluídas</th><th>Faltam</th></tr></thead>
@@ -1084,7 +1224,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             <div class="acp-topo-esq">
               <div class="op-filtros">
                 <select class="acp-sel" data-op-cidade aria-label="Cidade"><option value="">Todas as cidades</option>${cidades.map(c => `<option ${norm(c) === norm(op.cidade) ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
-                <select class="acp-sel" data-op-grupo aria-label="Grupo"><option value="">Todos os grupos</option>${grupos().map((g, i) => `<option value="${i}" ${op.grupo === String(i) ? "selected" : ""}>${esc(g.nome)} — ${esc(g.responsavel || "")}</option>`).join("")}<option value="-1" ${op.grupo === "-1" ? "selected" : ""}>Fora dos grupos</option></select>
+                <select class="acp-sel" data-op-grupo aria-label="Grupo"><option value="">Todos os grupos</option>${gruposHoje().map((g, i) => `<option value="${i}" ${op.grupo === String(i) ? "selected" : ""}>${esc(g.nome)} — ${esc(g.responsavel || "")}</option>`).join("")}<option value="-1" ${op.grupo === "-1" ? "selected" : ""}>Fora dos grupos</option></select>
                 <select class="acp-sel" data-op-assunto aria-label="Assunto"><option value="">Todos os assuntos</option>
                   ${assuntosOpc.grupos.length ? `<optgroup label="Grupos de assunto">${assuntosOpc.grupos.map(([g, n]) => `<option value="g:${esc(g)}" ${op.assunto === "g:" + g ? "selected" : ""}>${esc(g)} (${n})</option>`).join("")}</optgroup>` : ""}
                   <optgroup label="Assuntos">${assuntosOpc.assuntos.map(a => `<option value="a:${esc(a.nome)}" ${op.assunto === "a:" + a.nome ? "selected" : ""}>${esc(tlCurto(a.nome))} (${a.n})</option>`).join("")}</optgroup>
