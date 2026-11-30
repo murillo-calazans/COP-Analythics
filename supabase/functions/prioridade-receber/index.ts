@@ -23,9 +23,9 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const CHAVE_ENTRADA = Deno.env.get("CHAVE_ENTRADA") ?? "";
-const CHAVE_SAIDA = Deno.env.get("CHAVE_SAIDA") ?? "";
-const RETORNO_URL = Deno.env.get("RETORNO_URL") ?? "";
+const CHAVE_ENTRADA = (Deno.env.get("CHAVE_ENTRADA") ?? "").trim().replace(/^["']|["']$/g, "");   // tolera espaço/quebra de linha/aspas coladas no painel
+const CHAVE_SAIDA = (Deno.env.get("CHAVE_SAIDA") ?? "").trim().replace(/^["']|["']$/g, "");
+const RETORNO_URL = (Deno.env.get("RETORNO_URL") ?? "").trim();
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
