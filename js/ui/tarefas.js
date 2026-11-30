@@ -6,7 +6,10 @@
     const T = { aba: null, lista: null, pessoas: null, erro: null, carregando: false, filtroResp: "", filtroStatus: "abertas", busca: "", form: false, retornoAberto: null, timer: null };
     const esc = s => (typeof escaparHtml === "function" ? escaparHtml(s) : String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
     const $ = id => document.getElementById(id);
-    const gestor = () => typeof podeEditarOperacao === "function" && podeEditarOperacao();
+    // 30/11: designar/cancelar/excluir = só admin + quem o admin marcar (tabela tarefas_gestores, função tarefas_eh_gestor).
+    // Sem a função no banco ainda: só o admin.
+    const ehAdminT = () => typeof ehAdmin === "function" && ehAdmin();
+    const gestor = () => T.gestor === true || (T.gestor == null && ehAdminT());
     const eu = () => APP?.usuario?.id;
     const OBS_MAX = 500;
     const ST = { pendente: ["Pendente", "pend"], andamento: ["Em andamento", "and"], concluida: ["Concluída", "ok"], cancelada: ["Cancelada", "canc"] };
@@ -16,6 +19,10 @@
     const quando = ts => ts ? new Date(ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     const atrasada = t => t.prazo && t.prazo < hojeIso() && (t.status === "pendente" || t.status === "andamento");
     const aberta = t => t.status === "pendente" || t.status === "andamento";
+    // 30/11: pedidos do comercial chegam como tarefa sem responsável (quem colocar em andamento assume)
+    const semDono = t => !t.responsavel_id;
+    const ehCom = t => t.origem === "comercial";
+    const doPool = t => semDono(t) && aberta(t);
     const semTabela = e => /tarefas|PGRST20[25]|42P01|42883/.test(`${e?.code || ""} ${e?.message || ""}`) && /exist|find|schema cache|not found/i.test(e?.message || "");
 
     function estilo() {
@@ -74,6 +81,23 @@
 .tf-aviso{padding:10px 14px;border-radius:12px;background:#fef3c7;color:#92400e;font-size:.88rem}
 .tf-aviso.erro{background:#fee2e2;color:#b91c1c}
 html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
+.tf-gestores summary{cursor:pointer}
+.tf-cab{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.tf-cidade{font-size:.82rem;font-weight:800;padding:3px 10px;border-radius:999px;background:#0c1630;color:#fff;letter-spacing:.01em}
+html[data-tema="dark"] .tf-cidade{background:#1b3577}
+.tf-pill.com{background:#fef3c7;color:#92400e} .tf-pill.livre{background:#fee2e2;color:#b91c1c}
+html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
+.tf-pool{border-color:#F5B335;border-width:2px}
+.tf-pool-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px}
+.tf-pool-topo h3{margin:0;font-size:1rem;display:flex;align-items:center;gap:8px}
+.tf-pool-topo h3 .n{font-size:.78rem;padding:1px 9px;border-radius:999px;background:#F5B335;color:#0c1630}
+.tf-pool-topo select,.tf-designar,.tf-resp select,.tf-resp input{font:inherit;font-size:.84rem;padding:5px 10px;border:1px solid var(--cor-borda);border-radius:999px;background:var(--cor-fundo);color:var(--cor-texto)}
+.tf-pool-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.tf-pool-grade .tf-item{margin-bottom:0}
+.tf-resp-op{display:flex;gap:16px} .tf-resp-op label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.tf-resp-lin{display:flex;flex-wrap:wrap;gap:8px}
+.tf-resp label{display:flex;flex-direction:column;gap:3px;font-size:.78rem;font-weight:600}
+.tf-resp input,.tf-resp select{border-radius:8px}
 .tf-selo{margin-left:6px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px}
 @media (max-width:640px){.tf-form{grid-template-columns:1fr}}
 `;
@@ -83,8 +107,12 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
     async function carregar() {
         T.carregando = true; T.erro = null;
         try {
+            if (T.gestor == null || T.gestorDe !== eu()) {
+                const g = await supabaseClient.rpc("tarefas_eh_gestor");
+                T.gestor = g.error ? ehAdminT() : !!g.data;
+                T.gestorDe = eu();
+            }
             let q = supabaseClient.from("tarefas").select("*").order("criado_em", { ascending: false }).limit(1000);
-            if (!gestor()) q = q.eq("responsavel_id", eu());
             const { data, error } = await q;
             if (error) throw error;
             T.lista = data || [];
@@ -92,6 +120,10 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
                 const r = await supabaseClient.rpc("tarefas_pessoas");
                 if (r.error) throw r.error;
                 T.pessoas = r.data || [];
+            }
+            if (ehAdminT()) {
+                const r = await supabaseClient.from("tarefas_gestores").select("user_id");
+                T.gestores = r.error ? null : new Set((r.data || []).map(x => x.user_id));
             }
         } catch (e) {
             console.error("Tarefas:", e);
@@ -104,18 +136,18 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
         }
     }
     // 30/11: as minhas tarefas em aberto, para o quadro de notificações do canto
-    window.tarefasMinhasAbertas = () => (T.lista || []).filter(t => t.responsavel_id === eu() && aberta(t))
+    window.tarefasMinhasAbertas = () => (T.lista || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t))
         .sort((a, b) => (atrasada(b) - atrasada(a)) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
     window.tarefaAtrasada = atrasada;
 
     function atualizarSelo() {
-        const n = (T.lista || []).filter(t => t.responsavel_id === eu() && aberta(t)).length;
+        const n = (T.lista || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t)).length;
         document.querySelectorAll('[data-secao="tarefas"]').forEach(b => {
             let s = b.querySelector(".tf-selo");
             if (!n) { if (s) s.remove(); return; }
             if (!s) { s = document.createElement("span"); s.className = "tf-selo"; b.appendChild(s); }
             s.textContent = n;
-            s.title = `${n} tarefa${n > 1 ? "s" : ""} sua${n > 1 ? "s" : ""} em aberto`;
+            s.title = `${n} tarefa${n > 1 ? "s" : ""} em aberto (suas + pedidos do comercial sem responsável)`;
         });
     }
 
@@ -148,18 +180,24 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
     function htmlItem(t, comResp) {
         const [stTxt, stCls] = ST[t.status] || [t.status, ""];
         const minha = t.responsavel_id === eu();
-        const podeMexer = minha || gestor();
+        const podeMexer = minha || gestor() || semDono(t);
         let acoes = "";
         if (podeMexer && t.status !== "cancelada") {
-            if (t.status === "pendente") acoes += `<button type="button" class="tf-btn peq and" data-tf-st="andamento" data-tf-id="${t.id}">▶ Em andamento</button>`;
+            if (t.status === "pendente") acoes += semDono(t)
+                ? `<button type="button" class="tf-btn peq and" data-tf-st="andamento" data-tf-id="${t.id}" title="Você vira o responsável">▶ Assumir (em andamento)</button>`
+                : `<button type="button" class="tf-btn peq and" data-tf-st="andamento" data-tf-id="${t.id}">▶ Em andamento</button>`;
             if (aberta(t)) acoes += `<button type="button" class="tf-btn peq" data-tf-obs="${t.id}">📝 Observação</button>`;
-            if (t.status !== "concluida") acoes += `<button type="button" class="tf-btn peq ok" data-tf-concluir="${t.id}">✓ Concluir</button>`;
+            if (t.status !== "concluida") acoes += ehCom(t)
+                ? `<button type="button" class="tf-btn peq ok" data-tf-responder="${t.id}">✓ Responder ao comercial</button>`
+                : `<button type="button" class="tf-btn peq ok" data-tf-concluir="${t.id}">✓ Concluir</button>`;
             if (t.status === "andamento") acoes += `<button type="button" class="tf-btn peq" data-tf-st="pendente" data-tf-id="${t.id}">Voltar p/ pendente</button>`;
-            if (t.status === "concluida") acoes += `<button type="button" class="tf-btn peq" data-tf-st="andamento" data-tf-id="${t.id}">Reabrir</button>`;
+            if (t.status === "concluida" && !ehCom(t)) acoes += `<button type="button" class="tf-btn peq" data-tf-st="andamento" data-tf-id="${t.id}">Reabrir</button>`;
         }
+        // quem designa pode passar a tarefa em aberto para alguém
+        if (gestor() && aberta(t) && T.pessoas) acoes += htmlDesignar(t);
         // 30/11: observação de até 500 caracteres (a qualquer momento, ou ao concluir)
         const obsModo = T.retornoAberto === t.id ? T.retornoModo : null;
-        const caixa = obsModo ? `<div class="tf-ret-box">
+        const caixa = obsModo === "comercial" ? htmlResposta(t) : obsModo ? `<div class="tf-ret-box">
               <textarea data-tf-ret-txt maxlength="${OBS_MAX}" placeholder="${obsModo === "concluir" ? "Observação (opcional): o que foi feito…" : "Observação: andamento, dificuldade, o que falta…"}">${esc(t.retorno || "")}</textarea>
               <span class="tf-suave" data-tf-cont style="text-align:right">${(t.retorno || "").length}/${OBS_MAX}</span>
               <div class="tf-acoes" style="margin-top:0">${obsModo === "concluir"
@@ -167,19 +205,54 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
                   : `<button type="button" class="tf-btn peq prim" data-tf-st="${esc(t.status)}" data-tf-id="${t.id}">Salvar observação</button>`}<button type="button" class="tf-btn peq" data-tf-ret-cancelar>Cancelar</button></div>
             </div>` : "";
         return `<div class="tf-item pri-${esc(t.prioridade)} st-${esc(t.status)}">
+            ${t.cidade || ehCom(t) ? `<div class="tf-cab">${t.cidade ? `<span class="tf-cidade">📍 ${esc(t.cidade)}</span>` : ""}${ehCom(t) ? `<span class="tf-pill com">🏢 Comercial</span>` : ""}${semDono(t) && aberta(t) ? `<span class="tf-pill livre">Sem responsável</span>` : ""}</div>` : ""}
             <div class="tf-tit">${esc(t.titulo)}</div>
             ${t.descricao ? `<div class="tf-desc">${esc(t.descricao)}</div>` : ""}
             <div class="tf-meta">
               <span class="tf-pill ${stCls}">${stTxt}</span>
               ${t.prioridade === "alta" ? `<span class="tf-pill alta">Prioridade alta</span>` : ""}
               ${t.prazo ? `<span class="${atrasada(t) ? "atras" : ""}">Prazo ${dataBR(t.prazo)}${atrasada(t) ? " · atrasada" : ""}</span>` : ""}
-              ${comResp ? `<span>Para <b>${esc(t.responsavel_nome || "—")}</b></span>` : ""}
+              ${comResp || (ehCom(t) && !semDono(t) && t.responsavel_id !== eu()) ? `<span>Com <b>${esc(t.responsavel_nome || "—")}</b></span>` : ""}
               <span>de ${esc(t.criado_por_nome || "—")} · ${quando(t.criado_em)}</span>
               ${t.concluido_em ? `<span>concluída ${quando(t.concluido_em)}</span>` : t.iniciado_em ? `<span>iniciada ${quando(t.iniciado_em)}</span>` : ""}
             </div>
             ${t.retorno && !obsModo ? `<div class="tf-ret">📝 ${esc(t.retorno)}</div>` : ""}
             ${caixa || (acoes ? `<div class="tf-acoes">${acoes}</div>` : "")}
           </div>`;
+    }
+
+    function htmlDesignar(t) {
+        return `<select class="tf-designar" data-tf-designar="${t.id}" aria-label="Designar para" title="Designar para alguém">
+            <option value="">${semDono(t) ? "Designar para…" : "Passar para…"}</option>
+            ${(T.pessoas || []).filter(p => p.id !== t.responsavel_id).map(p => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join("")}
+          </select>`;
+    }
+    // resposta ao pedido do comercial: Agendado (data + período) ou Recusado (motivo) — volta para o sistema deles
+    function htmlResposta(t) {
+        const d = t.dados || {}, f = T.respForm || {};
+        const st = f.status || "agendado";
+        return `<div class="tf-ret-box tf-resp" data-tf-resp-box="${t.id}">
+            <div class="tf-resp-op">
+              <label><input type="radio" name="tfRespSt" value="agendado" ${st === "agendado" ? "checked" : ""}> <b>Agendado</b></label>
+              <label><input type="radio" name="tfRespSt" value="recusado" ${st === "recusado" ? "checked" : ""}> <b>Recusado</b></label>
+            </div>
+            ${st === "agendado" ? `<div class="tf-resp-lin">
+                <label>Data<input type="date" data-tf-r="data" value="${esc(f.data || d.data_desejada || hojeIso())}"></label>
+                <label>Período<select data-tf-r="periodo"><option value="">—</option><option value="manha" ${f.periodo === "manha" ? "selected" : ""}>Manhã</option><option value="tarde" ${f.periodo === "tarde" ? "selected" : ""}>Tarde</option></select></label>
+                <label>OS no IXC<input data-tf-r="os" maxlength="20" value="${esc(f.os || d.os || "")}" placeholder="nº da OS"></label>
+              </div>` : `<label>Motivo da recusa (vai para o vendedor)<input data-tf-r="motivo" maxlength="300" value="${esc(f.motivo || "")}" placeholder="Ex.: sem vaga na agenda de hoje na região"></label>`}
+            <textarea data-tf-ret-txt maxlength="${OBS_MAX}" placeholder="Observação interna (opcional)">${esc(f.obs || "")}</textarea>
+            <div class="tf-acoes" style="margin-top:0"><span class="tf-suave" data-tf-resp-msg></span>
+              <button type="button" class="tf-btn peq ok" data-tf-resp-enviar="${t.id}">Enviar resposta ao comercial</button>
+              <button type="button" class="tf-btn peq" data-tf-ret-cancelar>Cancelar</button></div>
+          </div>`;
+    }
+    function lerResposta(alvo) {
+        const box = alvo.querySelector("[data-tf-resp-box]");
+        if (!box) return {};
+        const v = k => (box.querySelector(`[data-tf-r="${k}"]`) || {}).value;
+        const st = (box.querySelector('[name="tfRespSt"]:checked') || {}).value || "agendado";
+        return { status: st, data: v("data"), periodo: v("periodo"), os: v("os"), motivo: v("motivo"), obs: (box.querySelector("[data-tf-ret-txt]") || {}).value };
     }
 
     function htmlMinhas() {
@@ -189,7 +262,16 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
         const and = minhas.filter(t => t.status === "andamento").sort(ordem);
         const ok = minhas.filter(t => t.status === "concluida").sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em))).slice(0, 20);
         const col = (tit, arr, vazio) => `<div class="tf-col"><h3>${tit} <span class="n">${arr.length}</span></h3>${arr.map(t => htmlItem(t, false)).join("") || `<div class="tf-card tf-vazio">${vazio}</div>`}</div>`;
-        return `<div class="tf-colunas">
+        const pool = (T.lista || []).filter(doPool).sort(ordem);
+        const cidadesPool = [...new Set(pool.map(t => t.cidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+        const poolVis = pool.filter(t => !T.poolCidade || t.cidade === T.poolCidade);
+        const htmlPool = pool.length ? `<div class="tf-card tf-pool">
+            <div class="tf-pool-topo"><h3>📥 Pedidos do comercial em aberto <span class="n">${pool.length}</span></h3>
+              <span class="tf-suave">Quem clicar em <b>Assumir</b> fica responsável.</span>
+              ${cidadesPool.length > 1 ? `<select data-tf-pool-cidade aria-label="Cidade"><option value="">Todas as cidades</option>${cidadesPool.map(c => `<option ${T.poolCidade === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : ""}</div>
+            <div class="tf-pool-grade">${poolVis.map(t => htmlItem(t, false)).join("") || `<div class="tf-vazio">Nenhum pedido nesta cidade.</div>`}</div>
+          </div>` : "";
+        return `${htmlPool}<div class="tf-colunas">
             ${col("A fazer", pend, "Nenhuma tarefa pendente 🎉")}
             ${col("Em andamento", and, "Nada em andamento.")}
             ${col("Concluídas", ok, "Nenhuma concluída ainda.")}
@@ -199,23 +281,29 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
     function htmlEquipe() {
         const todas = T.lista || [];
         const k = {
+            livre: todas.filter(doPool).length,
             pend: todas.filter(t => t.status === "pendente").length, and: todas.filter(t => t.status === "andamento").length,
             atras: todas.filter(atrasada).length, hoje: todas.filter(t => t.status === "concluida" && t.concluido_em && t.concluido_em.slice(0, 10) === hojeIso()).length
         };
         const b = (T.busca || "").toLowerCase();
-        const lista = todas.filter(t => (!T.filtroResp || t.responsavel_id === T.filtroResp)
+        const lista = todas.filter(t => (!T.filtroResp || (T.filtroResp === "sem" ? semDono(t) : t.responsavel_id === T.filtroResp))
             && (T.filtroStatus === "todas" || (T.filtroStatus === "abertas" ? aberta(t) : T.filtroStatus === "atrasadas" ? atrasada(t) : t.status === T.filtroStatus))
-            && (!b || `${t.titulo} ${t.descricao || ""} ${t.responsavel_nome || ""} ${t.retorno || ""}`.toLowerCase().includes(b)));
-        const resp = [...new Map(todas.map(t => [t.responsavel_id, t.responsavel_nome || "—"])).entries()].sort((x, y) => x[1].localeCompare(y[1], "pt-BR"));
+            && (!b || `${t.titulo} ${t.descricao || ""} ${t.responsavel_nome || ""} ${t.retorno || ""} ${t.cidade || ""}`.toLowerCase().includes(b)));
+        const resp = [...new Map(todas.filter(t => !semDono(t)).map(t => [t.responsavel_id, t.responsavel_nome || "—"])).entries()].sort((x, y) => x[1].localeCompare(y[1], "pt-BR"));
         // resumo por pessoa
         const porPessoa = resp.map(([id, nome]) => {
             const d = todas.filter(t => t.responsavel_id === id);
             return { id, nome, pend: d.filter(t => t.status === "pendente").length, and: d.filter(t => t.status === "andamento").length, atras: d.filter(atrasada).length, ok: d.filter(t => t.status === "concluida").length };
         }).filter(p => p.pend + p.and + p.ok > 0);
         const kpi = (rot, v, cls) => `<div class="tf-kpi ${cls}"><span>${rot}</span><b>${v}</b></div>`;
-        return `
+        const quem = ehAdminT() && T.gestores && T.pessoas ? `<details class="tf-card tf-gestores">
+            <summary><b>Quem pode designar tarefas</b> <span class="tf-suave">— além de você (admin): ${esc((T.pessoas || []).filter(p => T.gestores.has(p.id)).map(p => p.nome).join(", ") || "ninguém")}</span></summary>
+            <div class="tf-pessoas" style="margin-top:10px">${(T.pessoas || []).filter(p => p.id !== eu()).map(p => `<label><input type="checkbox" data-tf-gestor="${esc(p.id)}" ${T.gestores.has(p.id) ? "checked" : ""}> ${esc(p.nome)} <small>${esc(p.papel || "")}</small></label>`).join("")}</div>
+            <p class="tf-suave" style="margin:8px 0 0">Quem está marcado cria, cancela e exclui tarefas e vê as de todos. Os demais só veem e marcam as próprias.</p>
+          </details>` : "";
+        return `${quem}
           <div class="tf-kpis">
-            ${kpi("Pendentes", k.pend, "")}${kpi("Em andamento", k.and, "and")}${kpi("Atrasadas", k.atras, k.atras ? "alerta" : "")}${kpi("Concluídas hoje", k.hoje, "ok")}
+            ${kpi("Sem responsável", k.livre, k.livre ? "alerta" : "")}${kpi("Pendentes", k.pend, "")}${kpi("Em andamento", k.and, "and")}${kpi("Atrasadas", k.atras, k.atras ? "alerta" : "")}${kpi("Concluídas hoje", k.hoje, "ok")}
           </div>
           ${porPessoa.length ? `<div class="tf-card"><div class="tf-tab-wrap"><table class="tf-tab">
             <thead><tr><th>Colaborador</th><th>Pendentes</th><th>Em andamento</th><th>Atrasadas</th><th>Concluídas</th></tr></thead>
@@ -223,7 +311,7 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
           </table></div></div>` : ""}
           <div class="tf-card">
             <div class="tf-filtros">
-              <select data-tf-f-resp aria-label="Colaborador"><option value="">Todos os colaboradores</option>${resp.map(([id, nome]) => `<option value="${esc(id)}" ${T.filtroResp === id ? "selected" : ""}>${esc(nome)}</option>`).join("")}</select>
+              <select data-tf-f-resp aria-label="Colaborador"><option value="">Todos os colaboradores</option><option value="sem" ${T.filtroResp === "sem" ? "selected" : ""}>— Sem responsável —</option>${resp.map(([id, nome]) => `<option value="${esc(id)}" ${T.filtroResp === id ? "selected" : ""}>${esc(nome)}</option>`).join("")}</select>
               <select data-tf-f-st aria-label="Situação">${[["abertas", "Em aberto"], ["atrasadas", "Atrasadas"], ["pendente", "Pendentes"], ["andamento", "Em andamento"], ["concluida", "Concluídas"], ["cancelada", "Canceladas"], ["todas", "Todas"]].map(([v, r]) => `<option value="${v}" ${T.filtroStatus === v ? "selected" : ""}>${r}</option>`).join("")}</select>
               <input data-tf-busca placeholder="Buscar tarefa, pessoa, observação…" value="${esc(T.busca)}">
             </div>
@@ -231,7 +319,7 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
               <thead><tr><th>Tarefa</th><th>Para</th><th>Situação</th><th>Prazo</th><th>Criada</th><th>Observação</th><th></th></tr></thead>
               <tbody>${lista.map(t => `<tr>
                   <td><b>${esc(t.titulo)}</b>${t.prioridade === "alta" ? ` <span class="tf-pill alta">alta</span>` : ""}${t.descricao ? `<div class="tf-suave">${esc(t.descricao.length > 140 ? t.descricao.slice(0, 140) + "…" : t.descricao)}</div>` : ""}</td>
-                  <td>${esc(t.responsavel_nome || "—")}</td>
+                  <td>${semDono(t) ? `<span class="tf-pill livre">Sem responsável</span>` : esc(t.responsavel_nome || "—")}${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}${aberta(t) && T.pessoas ? `<div>${htmlDesignar(t)}</div>` : ""}</td>
                   <td><span class="tf-pill ${(ST[t.status] || [])[1] || ""}">${(ST[t.status] || [t.status])[0]}</span>${t.concluido_em ? `<div class="tf-suave">${quando(t.concluido_em)}</div>` : t.iniciado_em ? `<div class="tf-suave">desde ${quando(t.iniciado_em)}</div>` : ""}</td>
                   <td>${t.prazo ? `<span style="${atrasada(t) ? "color:#dc2626;font-weight:700" : ""}">${dataBR(t.prazo)}</span>` : "—"}</td>
                   <td class="tf-suave">${quando(t.criado_em)}<div>${esc(t.criado_por_nome || "")}</div></td>
@@ -279,12 +367,45 @@ html[data-tema="dark"] .tf-aviso{background:#422006;color:#fde68a}
             b.disabled = true;
             mudarStatus(b.dataset.tfId, b.dataset.tfSt, txt ? txt.value.slice(0, OBS_MAX) : null);
         });
+        // 30/11: comercial — responder, designar, filtro de cidade do bloco de pedidos
+        on("[data-tf-responder]", "click", e => { T.retornoAberto = Number(e.currentTarget.dataset.tfResponder); T.retornoModo = "comercial"; T.respForm = null; render(); });
+        on('[name="tfRespSt"]', "change", () => { T.respForm = lerResposta(alvo); render(); });
+        on("[data-tf-resp-enviar]", "click", async e => {
+            const f = lerResposta(alvo), msg = alvo.querySelector("[data-tf-resp-msg]"), b = e.currentTarget;
+            const erro = f.status === "agendado" && !f.data ? "Informe a data." : f.status === "recusado" && !String(f.motivo || "").trim() ? "Informe o motivo da recusa." : "";
+            if (erro) { msg.textContent = erro; return; }
+            b.disabled = true; msg.textContent = "Enviando…";
+            const { error } = await supabaseClient.rpc("tarefa_responder_comercial", { p_id: Number(b.dataset.tfRespEnviar), p_status: f.status,
+                p_data: f.status === "agendado" ? f.data : null, p_periodo: f.status === "agendado" ? (f.periodo || null) : null,
+                p_motivo: f.status === "recusado" ? f.motivo.trim() : null, p_os: f.os || null, p_retorno: (f.obs || "").slice(0, OBS_MAX) || null });
+            if (error) { msg.textContent = "Não enviou: " + error.message; b.disabled = false; return; }
+            T.retornoAberto = null; T.respForm = null;
+            await carregar(); render();
+        });
+        on("[data-tf-designar]", "change", async e => {
+            const sel = e.target, id = sel.value, p = (T.pessoas || []).find(x => x.id === id);
+            if (!p) return;
+            sel.disabled = true;
+            const { error } = await supabaseClient.from("tarefas").update({ responsavel_id: p.id, responsavel_nome: p.nome, atualizado_em: new Date().toISOString() }).eq("id", Number(sel.dataset.tfDesignar)).select("id");
+            if (error) T.erro = "Não consegui designar: " + error.message;
+            await carregar(); render();
+        });
+        on("[data-tf-pool-cidade]", "change", e => { T.poolCidade = e.target.value; render(); });
         on("[data-tf-concluir]", "click", e => { T.retornoAberto = Number(e.currentTarget.dataset.tfConcluir); T.retornoModo = "concluir"; render(); alvo.querySelector("[data-tf-ret-txt]")?.focus(); });
         on("[data-tf-obs]", "click", e => { T.retornoAberto = Number(e.currentTarget.dataset.tfObs); T.retornoModo = "obs"; render(); alvo.querySelector("[data-tf-ret-txt]")?.focus(); });
         on("[data-tf-ret-txt]", "input", e => { const c = alvo.querySelector("[data-tf-cont]"); if (c) c.textContent = `${e.target.value.length}/${OBS_MAX}`; });
         on("[data-tf-ret-cancelar]", "click", () => { T.retornoAberto = null; render(); });
         on("[data-tf-f-resp]", "change", e => { T.filtroResp = e.target.value; render(); });
         on("[data-tf-f-st]", "change", e => { T.filtroStatus = e.target.value; render(); });
+        on("[data-tf-gestor]", "change", async e => {
+            const c = e.target, id = c.dataset.tfGestor;
+            c.disabled = true;
+            const tab = supabaseClient.from("tarefas_gestores");
+            const { error } = c.checked ? await tab.insert({ user_id: id }) : await tab.delete().eq("user_id", id);
+            if (error) T.erro = "Não consegui mudar a permissão: " + error.message;
+            await carregar(); render();
+            const d = alvo.querySelector(".tf-gestores"); if (d) d.open = true;
+        });
         on("[data-tf-pessoa]", "click", e => { T.filtroResp = e.currentTarget.dataset.tfPessoa; T.filtroStatus = "todas"; render(); });
         on("[data-tf-busca]", "input", e => {
             T.busca = e.target.value; const pos = e.target.selectionStart; render();
