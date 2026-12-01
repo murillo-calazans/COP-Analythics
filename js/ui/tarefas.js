@@ -3,7 +3,7 @@
 // "em andamento" ou "concluída" (com retorno). Banco: tabela tarefas + funções tarefa_mudar_status
 // e tarefas_pessoas (database/tarefas.sql). O selo na aba mostra quantas tarefas abertas a pessoa tem.
 (function () {
-    const T = { aba: null, lista: null, pessoas: null, erro: null, carregando: false, filtroResp: "", filtroStatus: "abertas", busca: "", form: false, retornoAberto: null, timer: null };
+    const T = { aba: null, lista: null, pessoas: null, erro: null, carregando: false, filtroResp: "", filtroStatus: "abertas", busca: "", periodo: "hoje", dia: "", exp: new Set(), form: false, retornoAberto: null, timer: null };
     const esc = s => (typeof escaparHtml === "function" ? escaparHtml(s) : String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
     const $ = id => document.getElementById(id);
     // 30/11: designar/cancelar/excluir = só admin + quem o admin marcar (tabela tarefas_gestores, função tarefas_eh_gestor).
@@ -23,6 +23,31 @@
     const semDono = t => !t.responsavel_id;
     const ehCom = t => t.origem === "comercial";
     const doPool = t => semDono(t) && aberta(t);
+    // 30/11: filtro de data. Uma tarefa entra no período se foi criada nele, se foi fechada nele
+    // (concluída/cancelada) ou se ainda está em aberto e o período chega até hoje.
+    const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const diaDe = ts => ts ? isoLocal(new Date(ts)) : "";
+    const menosDias = n => { const d = new Date(); d.setDate(d.getDate() - n); return isoLocal(d); };
+    const PERIODOS = [["hoje", "Hoje"], ["ontem", "Ontem"], ["7d", "Últimos 7 dias"], ["mes", "Este mês"], ["dia", "Escolher dia…"], ["tudo", "Todas as datas"]];
+    function faixa() {
+        const h = hojeIso();
+        switch (T.periodo) {
+            case "ontem": return [menosDias(1), menosDias(1)];
+            case "7d": return [menosDias(6), h];
+            case "mes": return [h.slice(0, 8) + "01", h];
+            case "dia": return T.dia ? [T.dia, T.dia] : [h, h];
+            case "tudo": return null;
+            default: return [h, h];
+        }
+    }
+    function noPeriodo(t) {
+        const f = faixa();
+        if (!f) return true;
+        const dentro = d => d && d >= f[0] && d <= f[1];
+        if (aberta(t)) return f[1] >= hojeIso() || dentro(diaDe(t.criado_em));
+        return dentro(diaDe(t.criado_em)) || dentro(diaDe(t.concluido_em || t.atualizado_em));
+    }
+    const rotuloPeriodo = () => T.periodo === "dia" && T.dia ? dataBR(T.dia) : ((PERIODOS.find(x => x[0] === T.periodo) || [])[1] || "Hoje").toLowerCase();
     const semTabela = e => /tarefas|PGRST20[25]|42P01|42883/.test(`${e?.code || ""} ${e?.message || ""}`) && /exist|find|schema cache|not found/i.test(e?.message || "");
 
     function estilo() {
@@ -92,13 +117,25 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
 .tf-pool-topo h3{margin:0;font-size:1rem;display:flex;align-items:center;gap:8px}
 .tf-pool-topo h3 .n{font-size:.78rem;padding:1px 9px;border-radius:999px;background:#F5B335;color:#0c1630}
 .tf-pool-topo select,.tf-designar,.tf-resp select,.tf-resp input{font:inherit;font-size:.84rem;padding:5px 10px;border:1px solid var(--cor-borda);border-radius:999px;background:var(--cor-fundo);color:var(--cor-texto)}
-.tf-pool-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.tf-pool-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px}
 .tf-pool-grade .tf-item{margin-bottom:0}
 .tf-resp-op{display:flex;gap:16px} .tf-resp-op label{display:flex;gap:6px;align-items:center;cursor:pointer}
 .tf-resp-lin{display:flex;flex-wrap:wrap;gap:8px}
 .tf-resp label{display:flex;flex-direction:column;gap:3px;font-size:.78rem;font-weight:600}
 .tf-resp input,.tf-resp select{border-radius:8px}
 .tf-selo{margin-left:6px;background:#dc2626;color:#fff;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px}
+.tf-item.fechado{padding:7px 11px;margin-bottom:6px}
+.tf-linha{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;min-width:0}
+.tf-linha:focus-visible{outline:2px solid var(--cor-primaria);outline-offset:2px;border-radius:6px}
+.tf-seta{font-size:.75rem;color:var(--cor-texto-suave);width:10px;flex:none}
+.tf-nome{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.92rem}
+.tf-cidade.mini{font-size:.7rem;padding:1px 8px;flex:none}
+.tf-linha .tf-pill{flex:none}
+.tf-hora{font-size:.74rem;color:var(--cor-texto-suave);white-space:nowrap;flex:none}
+.tf-hora.atras{color:#dc2626;font-weight:700}
+.tf-corpo{margin-top:8px;padding-top:8px;border-top:1px dashed var(--cor-borda)}
+.tf-recolher{background:none;border:0;color:var(--cor-texto-suave);font:inherit;font-size:.78rem;cursor:pointer;padding:4px 0 0;text-decoration:underline}
+.tf-exp-t{cursor:pointer}
 @media (max-width:640px){.tf-form{grid-template-columns:1fr}}
 `;
         document.head.appendChild(s);
@@ -113,9 +150,12 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
                 T.gestorDe = eu();
             }
             let q = supabaseClient.from("tarefas").select("*").order("criado_em", { ascending: false }).limit(1000);
+            const f = faixa();
+            if (f) q = q.or(`status.in.(pendente,andamento),atualizado_em.gte.${new Date(f[0] + "T00:00:00").toISOString()}`);
             const { data, error } = await q;
             if (error) throw error;
             T.lista = data || [];
+            T.abertas = T.lista.filter(aberta);
             if (gestor() && !T.pessoas) {
                 const r = await supabaseClient.rpc("tarefas_pessoas");
                 if (r.error) throw r.error;
@@ -135,13 +175,25 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             document.dispatchEvent(new CustomEvent("tarefas-atualizadas"));   // quadro de notificações (notificacoes.js)
         }
     }
+    // selo e notificações: só as abertas, poucas colunas (a aba fechada não baixa a lista inteira)
+    async function carregarLeve() {
+        try {
+            const { data, error } = await supabaseClient.from("tarefas")
+                .select("id,titulo,status,prazo,prioridade,responsavel_id,criado_por_nome,origem")
+                .in("status", ["pendente", "andamento"]).limit(500);
+            if (!error) T.abertas = data || [];
+        } finally {
+            atualizarSelo();
+            document.dispatchEvent(new CustomEvent("tarefas-atualizadas"));
+        }
+    }
     // 30/11: as minhas tarefas em aberto, para o quadro de notificações do canto
-    window.tarefasMinhasAbertas = () => (T.lista || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t))
+    window.tarefasMinhasAbertas = () => (T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t))
         .sort((a, b) => (atrasada(b) - atrasada(a)) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
     window.tarefaAtrasada = atrasada;
 
     function atualizarSelo() {
-        const n = (T.lista || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t)).length;
+        const n = (T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t)).length;
         document.querySelectorAll('[data-secao="tarefas"]').forEach(b => {
             let s = b.querySelector(".tf-selo");
             if (!n) { if (s) s.remove(); return; }
@@ -163,17 +215,20 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         const abas = gestor() ? `<div class="tf-abas">
               <button type="button" class="${T.aba === "minhas" ? "on" : ""}" data-tf-aba="minhas">Minhas tarefas</button>
               <button type="button" class="${T.aba === "equipe" ? "on" : ""}" data-tf-aba="equipe">Designar e acompanhar</button>
+              <button type="button" class="${T.aba === "auditoria" ? "on" : ""}" data-tf-aba="auditoria">Auditoria</button>
             </div>` : `<b>Minhas tarefas</b>`;
         alvo.innerHTML = `
           ${T.erro ? `<div class="tf-aviso erro">${esc(T.erro)}</div>` : ""}
           <div class="tf-topo">${abas}
-            <div style="display:flex;gap:8px;align-items:center">
+            <div class="tf-filtros" style="margin:0">
+              <select data-tf-periodo aria-label="Data" title="Criadas ou fechadas no período (as em aberto aparecem quando o período chega até hoje)">${PERIODOS.map(([v, r]) => `<option value="${v}" ${T.periodo === v ? "selected" : ""}>📅 ${r}</option>`).join("")}</select>
+              ${T.periodo === "dia" ? `<input type="date" data-tf-dia value="${esc(T.dia || hojeIso())}" max="${hojeIso()}" aria-label="Dia" style="flex:none;min-width:0">` : ""}
               ${gestor() ? `<button type="button" class="tf-btn prim" data-tf-nova>+ Nova tarefa</button>` : ""}
               <button type="button" class="tf-btn" data-tf-recarregar title="Buscar de novo">↻</button>
             </div>
           </div>
           ${T.form && gestor() ? htmlForm() : ""}
-          ${T.aba === "equipe" && gestor() ? htmlEquipe() : htmlMinhas()}`;
+          ${T.aba === "equipe" && gestor() ? htmlEquipe() : T.aba === "auditoria" && gestor() ? htmlAuditoria() : htmlMinhas()}`;
         ligar(alvo);
     }
 
@@ -204,7 +259,21 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
                   ? `<button type="button" class="tf-btn peq ok" data-tf-st="concluida" data-tf-id="${t.id}">✓ Confirmar conclusão</button>`
                   : `<button type="button" class="tf-btn peq prim" data-tf-st="${esc(t.status)}" data-tf-id="${t.id}">Salvar observação</button>`}<button type="button" class="tf-btn peq" data-tf-ret-cancelar>Cancelar</button></div>
             </div>` : "";
-        return `<div class="tf-item pri-${esc(t.prioridade)} st-${esc(t.status)}">
+        const exp = T.exp.has(t.id) || !!obsModo;
+        const nome = ehCom(t) ? ((t.dados && t.dados.cliente) || t.titulo.split(" — ").slice(1).join(" — ") || t.titulo) : t.titulo;
+        const tipo = ehCom(t) ? (/^Agendar hoje/.test(t.titulo) ? "Hoje" : /^Antecipar/.test(t.titulo) ? "Antecipar" : "Comercial") : "";
+        const hora = ts => ts ? new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "";
+        const resumo = t.status === "concluida" ? `✓ ${quando(t.concluido_em)}` : t.status === "cancelada" ? "cancelada"
+            : atrasada(t) ? `atrasada · ${dataBR(t.prazo)}` : semDono(t) ? `chegou ${hora(t.criado_em)}` : t.status === "andamento" ? `em andamento` : t.prazo ? `prazo ${dataBR(t.prazo)}` : "";
+        const linha = `<div class="tf-linha" data-tf-exp="${t.id}" role="button" tabindex="0" aria-expanded="${exp}" title="${exp ? "Recolher" : "Ver detalhes"}">
+              <span class="tf-seta">${exp ? "▾" : "▸"}</span>
+              ${t.cidade ? `<span class="tf-cidade mini">${esc(t.cidade)}</span>` : ""}
+              <b class="tf-nome">${esc(nome)}</b>
+              ${tipo ? `<span class="tf-pill com">${tipo}</span>` : t.prioridade === "alta" && aberta(t) ? `<span class="tf-pill alta">alta</span>` : ""}
+              <span class="tf-hora ${atrasada(t) ? "atras" : ""}">${resumo}</span>
+            </div>`;
+        if (!exp) return `<div class="tf-item fechado pri-${esc(t.prioridade)} st-${esc(t.status)}">${linha}</div>`;
+        return `<div class="tf-item pri-${esc(t.prioridade)} st-${esc(t.status)}">${linha}<div class="tf-corpo">
             ${t.cidade || ehCom(t) ? `<div class="tf-cab">${t.cidade ? `<span class="tf-cidade">📍 ${esc(t.cidade)}</span>` : ""}${ehCom(t) ? `<span class="tf-pill com">🏢 Comercial</span>` : ""}${semDono(t) && aberta(t) ? `<span class="tf-pill livre">Sem responsável</span>` : ""}</div>` : ""}
             <div class="tf-tit">${esc(t.titulo)}</div>
             ${t.descricao ? `<div class="tf-desc">${esc(t.descricao)}</div>` : ""}
@@ -218,7 +287,8 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             </div>
             ${t.retorno && !obsModo ? `<div class="tf-ret">📝 ${esc(t.retorno)}</div>` : ""}
             ${caixa || (acoes ? `<div class="tf-acoes">${acoes}</div>` : "")}
-          </div>`;
+            ${caixa ? "" : `<button type="button" class="tf-recolher" data-tf-exp="${t.id}">▴ Recolher</button>`}
+          </div></div>`;
     }
 
     function htmlDesignar(t) {
@@ -256,11 +326,12 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
     }
 
     function htmlMinhas() {
-        const minhas = (T.lista || []).filter(t => t.responsavel_id === eu() && t.status !== "cancelada");
+        const minhas = (T.lista || []).filter(t => t.responsavel_id === eu() && t.status !== "cancelada" && noPeriodo(t));
         const ordem = (a, b) => (atrasada(b) - atrasada(a)) || ((b.prioridade === "alta") - (a.prioridade === "alta")) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999"));
         const pend = minhas.filter(t => t.status === "pendente").sort(ordem);
         const and = minhas.filter(t => t.status === "andamento").sort(ordem);
         const ok = minhas.filter(t => t.status === "concluida").sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em))).slice(0, 20);
+        const verFechadas = gestor();
         const col = (tit, arr, vazio) => `<div class="tf-col"><h3>${tit} <span class="n">${arr.length}</span></h3>${arr.map(t => htmlItem(t, false)).join("") || `<div class="tf-card tf-vazio">${vazio}</div>`}</div>`;
         const pool = (T.lista || []).filter(doPool).sort(ordem);
         const cidadesPool = [...new Set(pool.map(t => t.cidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
@@ -274,16 +345,69 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         return `${htmlPool}<div class="tf-colunas">
             ${col("A fazer", pend, "Nenhuma tarefa pendente 🎉")}
             ${col("Em andamento", and, "Nada em andamento.")}
-            ${col("Concluídas", ok, "Nenhuma concluída ainda.")}
+            ${verFechadas ? col(`Concluídas · ${rotuloPeriodo()}`, ok, "Nenhuma concluída no período.") : ""}
           </div>`;
     }
 
+    // ---------- auditoria dos pedidos do comercial ----------
+    const LIM_ASSUMIR = 10, LIM_RESPOSTA = 20;      // minutos
+    const minEntre = (a, b) => a ? (new Date(b || Date.now()) - new Date(a)) / 60000 : null;
+    const fmtMin = m => m == null ? "—" : m < 60 ? `${Math.max(0, Math.round(m))} min` : `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}`;
+    // espera para assumir: da chegada até alguém colocar em andamento (aberta sem dono = conta até agora)
+    const espera = t => minEntre(t.criado_em, t.iniciado_em || (aberta(t) ? null : t.concluido_em || t.atualizado_em));
+    // tempo de resposta: de quando assumiu até responder ao comercial (em andamento = conta até agora)
+    const tempoResp = t => t.iniciado_em ? minEntre(t.iniciado_em, t.concluido_em || (aberta(t) ? null : t.atualizado_em)) : null;
+    function htmlAuditoria() {
+        const peds = (T.lista || []).filter(t => ehCom(t) && t.status !== "cancelada" && noPeriodo(t));
+        const semAssumir = peds.filter(t => espera(t) > LIM_ASSUMIR).sort((a, b) => espera(b) - espera(a));
+        const semResp = peds.filter(t => t.iniciado_em && tempoResp(t) > LIM_RESPOSTA).sort((a, b) => tempoResp(b) - tempoResp(a));
+        const agoraA = semAssumir.filter(t => !t.iniciado_em && aberta(t)).length;
+        const agoraR = semResp.filter(t => aberta(t)).length;
+        const pct = (n, d) => d ? `${Math.round(100 * n / d)}%` : "—";
+        const assumidos = peds.filter(t => t.iniciado_em), respondidos = peds.filter(t => t.status === "concluida");
+        const kpi = (rot, v, cls, sub) => `<div class="tf-kpi ${cls}"><span>${rot}</span><b>${v}</b>${sub ? `<span>${sub}</span>` : ""}</div>`;
+        const media = arr => { const v = arr.map(tempoResp).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+        // por colaborador
+        const pessoas = [...new Map(assumidos.map(t => [t.responsavel_id, t.responsavel_nome || "—"])).entries()].map(([id, nome]) => {
+            const d = assumidos.filter(t => t.responsavel_id === id);
+            return { nome, n: d.length, resp: d.filter(t => t.status === "concluida").length, med: media(d.filter(t => t.status === "concluida")), est: d.filter(t => tempoResp(t) > LIM_RESPOSTA).length };
+        }).sort((a, b) => b.n - a.n);
+        const agoraTag = `<span class="tf-pill canc">agora</span>`;
+        const linhaA = t => `<tr>
+            <td><b>${esc(t.titulo)}</b>${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}</td>
+            <td class="tf-suave">${quando(t.criado_em)}</td>
+            <td>${t.iniciado_em ? quando(t.iniciado_em) : `<b style="color:#dc2626">ainda não</b>`}</td>
+            <td>${t.responsavel_nome ? esc(t.responsavel_nome) : `<span class="tf-pill livre">Sem responsável</span>`}</td>
+            <td><b style="color:#dc2626">${fmtMin(espera(t))}</b> ${!t.iniciado_em && aberta(t) ? agoraTag : ""}</td></tr>`;
+        const linhaR = t => `<tr>
+            <td><b>${esc(t.titulo)}</b>${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}</td>
+            <td>${esc(t.responsavel_nome || "—")}</td>
+            <td class="tf-suave">${quando(t.iniciado_em)}</td>
+            <td>${t.status === "concluida" ? quando(t.concluido_em) : `<b style="color:#dc2626">sem resposta</b>`}</td>
+            <td><b style="color:#dc2626">${fmtMin(tempoResp(t))}</b> ${aberta(t) ? agoraTag : ""}</td>
+            <td class="tf-suave">${esc(t.retorno || "")}</td></tr>`;
+        const tabela = (tit, cab, linhas, vazio) => `<div class="tf-card"><h3 style="margin:0 0 10px;font-size:1rem">${tit}</h3>
+            ${linhas ? `<div class="tf-tab-wrap"><table class="tf-tab"><thead><tr>${cab.map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${linhas}</tbody></table></div>` : `<div class="tf-vazio">${vazio}</div>`}</div>`;
+        return `<div class="tf-suave">Pedidos do comercial · ${rotuloPeriodo()}. Assumir = da chegada até alguém colocar em andamento (limite ${LIM_ASSUMIR} min). Resposta = de quando assumiu até responder ao comercial (limite ${LIM_RESPOSTA} min).</div>
+          <div class="tf-kpis">
+            ${kpi("Pedidos", peds.length, "")}
+            ${kpi(`Mais de ${LIM_ASSUMIR} min sem assumir`, semAssumir.length, semAssumir.length ? "alerta" : "ok", agoraA ? `${agoraA} esperando agora` : `${pct(peds.length - semAssumir.length, peds.length)} no prazo`)}
+            ${kpi(`Mais de ${LIM_RESPOSTA} min para responder`, semResp.length, semResp.length ? "alerta" : "ok", agoraR ? `${agoraR} em andamento estourado` : `${pct(assumidos.length - semResp.length, assumidos.length)} no prazo`)}
+            ${kpi("Tempo médio de resposta", fmtMin(media(respondidos)), "and", `${respondidos.length} respondido${respondidos.length === 1 ? "" : "s"}`)}
+          </div>
+          ${tabela(`⏱️ Mais de ${LIM_ASSUMIR} min sem assumir <span class="tf-suave">(${semAssumir.length})</span>`, ["Pedido", "Chegou", "Assumido", "Quem", "Espera"], semAssumir.map(linhaA).join(""), `Nenhum pedido passou de ${LIM_ASSUMIR} min sem assumir 👏`)}
+          ${tabela(`💬 Mais de ${LIM_RESPOSTA} min para dar resposta <span class="tf-suave">(${semResp.length})</span>`, ["Pedido", "Quem", "Assumiu", "Respondeu", "Tempo", "Resposta"], semResp.map(linhaR).join(""), `Nenhuma resposta passou de ${LIM_RESPOSTA} min 👏`)}
+          ${pessoas.length ? tabela("Por colaborador", ["Colaborador", "Assumiu", "Respondeu", "Tempo médio", `Passou de ${LIM_RESPOSTA} min`],
+              pessoas.map(p => `<tr><td><b>${esc(p.nome)}</b></td><td>${p.n}</td><td>${p.resp}</td><td>${fmtMin(p.med)}</td><td>${p.est ? `<b style="color:#dc2626">${p.est}</b>` : "—"}</td></tr>`).join(""), "") : ""}`;
+    }
+
     function htmlEquipe() {
-        const todas = T.lista || [];
+        const todas = (T.lista || []).filter(noPeriodo);
+        const f = faixa();
         const k = {
             livre: todas.filter(doPool).length,
             pend: todas.filter(t => t.status === "pendente").length, and: todas.filter(t => t.status === "andamento").length,
-            atras: todas.filter(atrasada).length, hoje: todas.filter(t => t.status === "concluida" && t.concluido_em && t.concluido_em.slice(0, 10) === hojeIso()).length
+            atras: todas.filter(atrasada).length, hoje: todas.filter(t => t.status === "concluida" && t.concluido_em && (!f || (diaDe(t.concluido_em) >= f[0] && diaDe(t.concluido_em) <= f[1]))).length
         };
         const b = (T.busca || "").toLowerCase();
         const lista = todas.filter(t => (!T.filtroResp || (T.filtroResp === "sem" ? semDono(t) : t.responsavel_id === T.filtroResp))
@@ -303,7 +427,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
           </details>` : "";
         return `${quem}
           <div class="tf-kpis">
-            ${kpi("Sem responsável", k.livre, k.livre ? "alerta" : "")}${kpi("Pendentes", k.pend, "")}${kpi("Em andamento", k.and, "and")}${kpi("Atrasadas", k.atras, k.atras ? "alerta" : "")}${kpi("Concluídas hoje", k.hoje, "ok")}
+            ${kpi("Sem responsável", k.livre, k.livre ? "alerta" : "")}${kpi("Pendentes", k.pend, "")}${kpi("Em andamento", k.and, "and")}${kpi("Atrasadas", k.atras, k.atras ? "alerta" : "")}${kpi(`Concluídas · ${rotuloPeriodo()}`, k.hoje, "ok")}
           </div>
           ${porPessoa.length ? `<div class="tf-card"><div class="tf-tab-wrap"><table class="tf-tab">
             <thead><tr><th>Colaborador</th><th>Pendentes</th><th>Em andamento</th><th>Atrasadas</th><th>Concluídas</th></tr></thead>
@@ -318,7 +442,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             <div class="tf-tab-wrap"><table class="tf-tab">
               <thead><tr><th>Tarefa</th><th>Para</th><th>Situação</th><th>Prazo</th><th>Criada</th><th>Observação</th><th></th></tr></thead>
               <tbody>${lista.map(t => `<tr>
-                  <td><b>${esc(t.titulo)}</b>${t.prioridade === "alta" ? ` <span class="tf-pill alta">alta</span>` : ""}${t.descricao ? `<div class="tf-suave">${esc(t.descricao.length > 140 ? t.descricao.slice(0, 140) + "…" : t.descricao)}</div>` : ""}</td>
+                  <td><b class="tf-exp-t" data-tf-exp="${t.id}" title="${T.exp.has(t.id) ? "Recolher" : "Ver detalhes"}">${T.exp.has(t.id) ? "▾" : "▸"} ${esc(t.titulo)}</b>${t.prioridade === "alta" ? ` <span class="tf-pill alta">alta</span>` : ""}${t.descricao && T.exp.has(t.id) ? `<div class="tf-desc">${esc(t.descricao)}</div>` : ""}</td>
                   <td>${semDono(t) ? `<span class="tf-pill livre">Sem responsável</span>` : esc(t.responsavel_nome || "—")}${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}${aberta(t) && T.pessoas ? `<div>${htmlDesignar(t)}</div>` : ""}</td>
                   <td><span class="tf-pill ${(ST[t.status] || [])[1] || ""}">${(ST[t.status] || [t.status])[0]}</span>${t.concluido_em ? `<div class="tf-suave">${quando(t.concluido_em)}</div>` : t.iniciado_em ? `<div class="tf-suave">desde ${quando(t.iniciado_em)}</div>` : ""}</td>
                   <td>${t.prazo ? `<span style="${atrasada(t) ? "color:#dc2626;font-weight:700" : ""}">${dataBR(t.prazo)}</span>` : "—"}</td>
@@ -391,6 +515,11 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             await carregar(); render();
         });
         on("[data-tf-pool-cidade]", "change", e => { T.poolCidade = e.target.value; render(); });
+        const alternar = id => { if (T.exp.has(id)) { T.exp.delete(id); if (T.retornoAberto === id) T.retornoAberto = null; } else T.exp.add(id); render(); };
+        on("[data-tf-exp]", "click", e => alternar(Number(e.currentTarget.dataset.tfExp)));
+        on("[data-tf-exp]", "keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(Number(e.currentTarget.dataset.tfExp)); } });
+        on("[data-tf-periodo]", "change", async e => { T.periodo = e.target.value; if (T.periodo === "dia" && !T.dia) T.dia = menosDias(1); render(); await carregar(); render(); });
+        on("[data-tf-dia]", "change", async e => { T.dia = e.target.value || hojeIso(); render(); await carregar(); render(); });
         on("[data-tf-concluir]", "click", e => { T.retornoAberto = Number(e.currentTarget.dataset.tfConcluir); T.retornoModo = "concluir"; render(); alvo.querySelector("[data-tf-ret-txt]")?.focus(); });
         on("[data-tf-obs]", "click", e => { T.retornoAberto = Number(e.currentTarget.dataset.tfObs); T.retornoModo = "obs"; render(); alvo.querySelector("[data-tf-ret-txt]")?.focus(); });
         on("[data-tf-ret-txt]", "input", e => { const c = alvo.querySelector("[data-tf-cont]"); if (c) c.textContent = `${e.target.value.length}/${OBS_MAX}`; });
@@ -461,7 +590,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); return; }
             if (T.retornoAberto || T.form) return;      // não atrapalha quem está digitando
             await carregar(); render();
-        }, 120000);
+        }, 300000);   // 5 min (economia de egress)
     }
     window.renderizarTarefas = renderizarTarefas;
 
@@ -469,7 +598,11 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
     let seloTimer = null;
     function seloLoop() {
         if (seloTimer) return;
-        const tick = async () => { if (APP?.usuario?.id && typeof supabaseClient !== "undefined") { await carregar(); if ($("secao-tarefas")?.classList.contains("ativa")) render(); } };
+        const tick = async () => {
+            if (!APP?.usuario?.id || typeof supabaseClient === "undefined") return;
+            if ($("secao-tarefas")?.classList.contains("ativa")) { await carregar(); render(); }
+            else await carregarLeve();
+        };
         const esperaLogin = setInterval(() => { if (APP?.usuario?.id) { clearInterval(esperaLogin); tick(); } }, 1500);
         seloTimer = setInterval(tick, 300000);
     }

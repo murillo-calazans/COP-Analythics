@@ -167,7 +167,7 @@ async function igoCartaoBairros(itens) {
     };
 }
 
-const igoFiltro = { cidades: [], assuntos: [] };
+const igoFiltro = { cidades: [], assuntos: [], detalhe: [] };   // detalhe = assunto pelo nome (cartão "Por assunto"), 01/12
 
 function igoOpcoesFiltro(lista, chave) {
     const m = new Map();
@@ -193,19 +193,25 @@ registrarInfografico("agenda-agendadas", async () => {
     const cidadeDe = o => o.cidade || "—";
     const passaCidade = o => !igoFiltro.cidades.length || igoFiltro.cidades.includes(cidadeDe(o));
     const passaAssunto = o => !igoFiltro.assuntos.length || igoFiltro.assuntos.includes(unificar(o.assunto));
-    const passa = o => passaCidade(o) && passaAssunto(o);
+    const detDe = o => IG.assuntoCurto(o.assunto);
+    const passaDet = o => !igoFiltro.detalhe.length || igoFiltro.detalhe.includes(detDe(o));
+    const passa = o => passaCidade(o) && passaAssunto(o) && passaDet(o);
 
     const base = modelo.itens.filter(o => !foraRel(o.assunto));
-    const daCidade = base.filter(passaCidade), doAssunto = base.filter(passaAssunto);
+    const daCidade = base.filter(o => passaCidade(o) && passaDet(o)), doAssunto = base.filter(o => passaAssunto(o) && passaDet(o));
+    const semDet = base.filter(o => passaCidade(o) && passaAssunto(o));     // o cartão "Por assunto" mostra todos para poder escolher
     const opCidades = igoOpcoesFiltro(doAssunto, cidadeDe);
     const opAssuntos = igoOpcoesFiltro(daCidade, o => unificar(o.assunto));
+    const opDetalhe = igoOpcoesFiltro(semDet, detDe);
     igoFiltro.cidades = igoFiltro.cidades.filter(c => opCidades.some(([x]) => x === c));
     igoFiltro.assuntos = igoFiltro.assuntos.filter(a => opAssuntos.some(([x]) => x === a));
+    igoFiltro.detalhe = igoFiltro.detalhe.filter(a => opDetalhe.some(([x]) => x === a));
 
     const itens = base.filter(passa);
     const total = itens.length;
     const recorteAssunto = igoRotuloRecorte(igoFiltro.assuntos, nomeAssunto, "grupos");
-    const recorte = [igoRotuloRecorte(igoFiltro.cidades, c => c, "cidades"), recorteAssunto].filter(Boolean).join(" · ");
+    const recorteDet = igoRotuloRecorte(igoFiltro.detalhe, a => a, "assuntos");
+    const recorte = [igoRotuloRecorte(igoFiltro.cidades, c => c, "cidades"), recorteAssunto, recorteDet].filter(Boolean).join(" · ");
     const pop = (titulo, oss) => () => abrirPopupBacklog(recorte ? `${titulo} · ${recorte}` : titulo, oss);
     const cartoes = [];
     const refazer = () => { renderizarInfografico("agenda-agendadas"); if (typeof redesenharAgendaAgendadas === "function") redesenharAgendaAgendadas(); };
@@ -213,11 +219,14 @@ registrarInfografico("agenda-agendadas", async () => {
         { rotulo: "Cidade", plural: "cidades", feminino: true, todos: `Todas as cidades (${IG.fmt(doAssunto.length)})`, valores: igoFiltro.cidades,
             opcoes: opCidades.map(([c, n]) => ({ valor: c, nome: c, n })),
             aoMudar: v => { igoFiltro.cidades = v; refazer(); } },
-        { rotulo: "Assunto", plural: "assuntos", todos: `Todos os assuntos (${IG.fmt(daCidade.length)})`, valores: igoFiltro.assuntos,
+        { rotulo: "Grupo de assunto", plural: "grupos", todos: `Todos os grupos (${IG.fmt(daCidade.length)})`, valores: igoFiltro.assuntos,
             opcoes: opAssuntos.map(([a, n]) => ({ valor: a, nome: nomeAssunto(a), n })),
-            aoMudar: v => { igoFiltro.assuntos = v; refazer(); } }
+            aoMudar: v => { igoFiltro.assuntos = v; refazer(); } },
+        { rotulo: "Assunto", plural: "assuntos", todos: `Todos os assuntos (${IG.fmt(semDet.length)})`, valores: igoFiltro.detalhe,
+            opcoes: opDetalhe.map(([a, n]) => ({ valor: a, nome: a, n })),
+            aoMudar: v => { igoFiltro.detalhe = v; refazer(); } }
     ];
-    cartoes.limparFiltros = () => { igoFiltro.cidades = []; igoFiltro.assuntos = []; refazer(); };
+    cartoes.limparFiltros = () => { igoFiltro.cidades = []; igoFiltro.assuntos = []; igoFiltro.detalhe = []; refazer(); };
     cartoes.filtrosNoTopo = true;   // 24/11: filtro de cidade/assunto no topo da aba
 
     const agendadas = itens.filter(i => i.agendada);
@@ -277,17 +286,31 @@ registrarInfografico("agenda-agendadas", async () => {
     }
 
     // 26/11 (usuário): cada ASSUNTO pelo nome (não só o grupo); o grupo vai no rótulo pequeno
+    // 01/12: clicar num assunto seleciona (filtra a aba inteira); clicar de novo tira. Os escolhidos ficam sempre na lista.
     const porAssunto = new Map();
-    for (const o of itens) {
+    for (const o of semDet) {
         const k = IG.assuntoCurto(o.assunto);
         if (!porAssunto.has(k)) porAssunto.set(k, []);
         porAssunto.get(k).push(o);
     }
-    const assuntos = [...porAssunto].sort((a, b) => b[1].length - a[1].length).slice(0, 15);
+    const sel = igoFiltro.detalhe;
+    const ordenados = [...porAssunto].sort((a, b) => b[1].length - a[1].length);
+    const assuntos = [...ordenados.slice(0, 15), ...ordenados.slice(15).filter(([a]) => sel.includes(a))];
+    const totalDet = semDet.length;
     const grupoDe = oss => typeof grupoDoAssunto === "function" ? nomeAssunto(unificar(oss[0].assunto)) : "";
+    const alternarDet = a => () => { igoFiltro.detalhe = sel.includes(a) ? sel.filter(x => x !== a) : [...sel, a]; refazer(); };
     cartoes.push({
-        titulo: "Por assunto", sub: `Em aberto por assunto${porAssunto.size > 15 ? ` · 15 de ${porAssunto.size}` : ""}`, cor: "verde", icone: "lista",
-        blocos: [{ t: "linhas", itens: assuntos.map(([a, oss]) => ({ rotulo: a, titulo: grupoDe(oss) ? `Grupo: ${grupoDe(oss)}` : a, n: oss.length, cor: "verde", extra: IG.pctDe(oss.length, total), acao: pop(a, oss) })) }]
+        titulo: "Por assunto",
+        sub: sel.length ? `${sel.length} selecionado${sel.length > 1 ? "s" : ""} · ${IG.fmt(total)} OS · clique de novo para tirar`
+            : `Em aberto por assunto${porAssunto.size > 15 ? ` · 15 de ${porAssunto.size}` : ""} · clique para selecionar`,
+        selo: sel.length ? "filtrando" : "", cor: "verde", icone: "lista",
+        blocos: [
+            { t: "linhas", itens: assuntos.map(([a, oss]) => ({
+                rotulo: sel.includes(a) ? `✓ ${a}` : a,
+                titulo: `${sel.includes(a) ? "Tirar da seleção" : "Selecionar (filtra a aba)"}${grupoDe(oss) ? ` · Grupo: ${grupoDe(oss)}` : ""}`,
+                n: oss.length, cor: !sel.length || sel.includes(a) ? "verde" : "cinza", extra: IG.pctDe(oss.length, totalDet), acao: alternarDet(a) })) },
+            sel.length ? { t: "nota", html: "A aba inteira está filtrada por esses assuntos. As OS abrem pelos números do cartão <b>OS de campo em aberto</b>." } : null
+        ].filter(Boolean)
     });
 
     const porCidade = new Map();
