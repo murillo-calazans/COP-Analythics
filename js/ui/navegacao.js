@@ -29,6 +29,8 @@ function podeVerSecao(nome) {
     if (nome === "escala-terceiras") return abas.includes("escala-capacidade");
     // 25/11: todo atendente vê o Acompanhamento COP (o conteúdo já vem filtrado pelo grupo do login)
     if (nome === "acompanhamento-cop" || nome === "operacao-hoje" || nome === "tarefas") return true;
+    // 01/12: todos veem o Pré-agendamento; só admin/editor alteram (tela + RLS de programacao_propostas)
+    if (nome === "agenda-preagendamento") return true;
     return abas.includes(nome);
 }
 
