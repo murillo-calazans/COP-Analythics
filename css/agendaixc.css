@@ -390,7 +390,15 @@ html[data-tema="dark"] .ixc-data-vencida{ color: #FCA5A5; }
 }
 
 /* ---------- Botão "Atualizar banco" (robô) + toast ---------- */
-#btnAtualizarRobo.girando .icone { animation: roboGira 1s linear infinite; }
+#btnAtualizarRobo.girando .icone,
+#btnPuxarMesRobo.girando .icone { animation: roboGira 1s linear infinite; }
+.robo-mes-modal { max-width: 480px; }
+.robo-mes-linha { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.robo-mes-linha label { font-size: 14px; font-weight: 600; }
+.robo-mes-linha input[type="month"] {
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cor-borda);
+    background: var(--cor-fundo-card); color: var(--cor-texto); font: inherit;
+}
 @keyframes roboGira { to { transform: rotate(360deg); } }
 
 .robo-toast {

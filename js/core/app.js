@@ -23,6 +23,7 @@ async function iniciarSistema() {
     registrarLogin();
     registrarAbasAlertas();
     registrarModal("modalAtrasadas");
+    registrarModal("modalPuxarMes");
     registrarModal("modalOS");
     registrarModal("modalCliente");
     registrarModal("modalOsIxc");

@@ -157,6 +157,11 @@
                 Agenda
             </button>
 
+            <button data-secao="agenda-preagendamento">
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                Pré-agendamento
+            </button>
+
             <button data-secao="usuarios">
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                 Usuários
@@ -194,6 +199,9 @@
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>
             </button>
 
+            <button id="btnPuxarMesRobo" class="botao-icone" type="button" title="Puxar um mês do IXC (só admin)" hidden>
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 14v5M9.5 16.5 12 19l2.5-2.5"/></svg>
+            </button>
 
             <button id="btnLimparCache" class="botao-icone" type="button" title="Debug: limpar cache local e forçar atualização">
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2v6h6"/><path d="M21 12A9 9 0 0 0 6 5.3L3 8"/><path d="M21 22v-6h-6"/><path d="M3 12a9 9 0 0 0 15 6.7l3-2.7"/></svg>
@@ -342,6 +350,18 @@
         <div id="agendaBacklogHistConteudo" hidden></div>
         <div id="agendaTimelineConteudo" hidden></div>
         <div id="agendaIxcConteudo" hidden></div>
+    </section>
+
+    <!-- Aba "Pré-agendamento" (js/ui/preagendamento.js, 30/11): programação das terceiras p/ o dia seguinte —
+         Manter/Retirar e "Começar agendamento"; o robô grava no IXC (tabela programacao_propostas). -->
+    <section id="secao-agenda-preagendamento" class="secao">
+        <div class="escala-topo">
+            <div>
+                <h2>Pré-agendamento</h2>
+                <p>Programação das terceiras (Technomais / Conect Veloz) para o dia seguinte – revise e comece o agendamento</p>
+            </div>
+        </div>
+        <div id="agendaPreAgendamentoConteudo"></div>
     </section>
 
     <!-- Aba "Ordens" (js/ui/agendaagendadas.js): só relatórios; a lista das OS fica na aba Agenda > Agendadas (23/11). -->
@@ -571,6 +591,22 @@
 
 </main>
 
+<div id="modalPuxarMes" class="modal">
+    <div class="modal-conteudo robo-mes-modal">
+        <div class="modal-cabecalho">
+            <h2>Puxar mês do IXC</h2>
+            <button class="modal-fechar" type="button" data-fechar-modal>&times;</button>
+        </div>
+        <p class="modal-descricao">O robô relê todas as OS finalizadas no mês escolhido e grava o que estiver faltando no banco (o que já existe não duplica). Use quando OS do mês foram reabertas e refechadas com a data antiga.</p>
+        <p class="modal-descricao">Pode levar alguns minutos. A puxada normal de hora em hora continua só com as novidades.</p>
+        <div class="robo-mes-linha">
+            <label for="roboMesInput">Mês</label>
+            <input type="month" id="roboMesInput">
+            <button type="button" id="btnConfirmarPuxarMes" class="botao-primario">Puxar mês</button>
+        </div>
+    </div>
+</div>
+
 <div id="modalAtrasadas" class="modal">
     <div class="modal-conteudo">
         <div class="modal-cabecalho">
@@ -748,6 +784,7 @@
 <script src="js/ui/gestaocop.js"></script>
 <script src="js/ui/agendabacklog.js"></script>
 <script src="js/ui/agendaagendadas.js"></script>
+<script src="js/ui/preagendamento.js?v=1"></script>
 <script src="js/ui/backloghistorico.js"></script>
 <script src="js/ui/timelineagenda.js?v=10"></script>
 <script src="js/ui/paineloperacao.js"></script>

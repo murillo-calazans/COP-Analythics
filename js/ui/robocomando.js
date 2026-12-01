@@ -15,26 +15,23 @@ function roboToast(mensagem, tipo = "info") {
     roboToast._t = setTimeout(() => el.classList.remove("aberto"), tipo === "erro" ? 8000 : 5000);
 }
 
-async function solicitarAtualizacaoRobo() {
-    if (roboComandoEmAndamento) return;
-    if (typeof podeEditarOperacao === "function" && !podeEditarOperacao()) return;
-
-    const botao = document.getElementById("btnAtualizarRobo");
+// Insere o pedido em robo_comandos e acompanha o status até o robô terminar.
+async function enviarComandoRobo(botao, tipo, textos, limiteMs) {
+    if (roboComandoEmAndamento) { roboToast("Já há um pedido ao robô em andamento."); return; }
     roboComandoEmAndamento = true;
     if (botao) { botao.disabled = true; botao.classList.add("girando"); }
-    roboToast("Pedido enviado ao robô. Atualizando o banco…");
+    roboToast(textos.enviado);
 
     try {
         const { data, error } = await supabaseClient
             .from("robo_comandos")
-            .insert({ tipo: "atualizar", solicitado_por: APP.usuario?.email ?? null })
+            .insert({ tipo, solicitado_por: APP.usuario?.email ?? null })
             .select("id")
             .single();
         if (error) throw error;
 
         const id = data.id;
-
-        const limite = Date.now() + 360000;
+        const limite = Date.now() + limiteMs;
         let viuProcessando = false;
 
         while (Date.now() < limite) {
@@ -44,10 +41,10 @@ async function solicitarAtualizacaoRobo() {
 
             if (row?.status === "processando" && !viuProcessando) {
                 viuProcessando = true;
-                roboToast("O robô está atualizando… (pode demorar na 1ª rodada do dia)");
+                roboToast(textos.processando);
             }
             if (row?.status === "concluido") {
-                roboToast("Banco atualizado pelo robô ✓", "ok");
+                roboToast(textos.concluido(row.resultado || {}), "ok");
                 if (typeof aovivoVerificar === "function") await aovivoVerificar();
                 if (typeof carregarAgendaIxc === "function" && !document.getElementById("agendaIxcConteudo")?.hidden) carregarAgendaIxc(true);
                 return;
@@ -68,7 +65,49 @@ async function solicitarAtualizacaoRobo() {
     }
 }
 
+async function solicitarAtualizacaoRobo() {
+    if (typeof podeEditarOperacao === "function" && !podeEditarOperacao()) return;
+    await enviarComandoRobo(document.getElementById("btnAtualizarRobo"), "atualizar", {
+        enviado: "Pedido enviado ao robô. Atualizando o banco…",
+        processando: "O robô está atualizando…",
+        concluido: () => "Banco atualizado pelo robô ✓"
+    }, 360000);
+}
+
+function mesAnteriorIso() {
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function abrirPuxarMesRobo() {
+    if (typeof ehAdmin === "function" && !ehAdmin()) return;
+    const input = document.getElementById("roboMesInput");
+    const hoje = new Date();
+    if (input) {
+        input.max = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`;
+        if (!input.value) input.value = mesAnteriorIso();
+    }
+    abrirModal("modalPuxarMes");
+}
+
+async function confirmarPuxarMesRobo() {
+    if (typeof ehAdmin === "function" && !ehAdmin()) return;
+    const mes = document.getElementById("roboMesInput")?.value || "";
+    if (!/^\d{4}-\d{2}$/.test(mes)) { roboToast("Escolha o mês.", "erro"); return; }
+    const [ano, m] = mes.split("-");
+    const rotulo = `${m}/${ano}`;
+    fecharModal("modalPuxarMes");
+    await enviarComandoRobo(document.getElementById("btnPuxarMesRobo"), `puxar_mes:${mes}`, {
+        enviado: `Pedido enviado ao robô: puxar ${rotulo} do IXC…`,
+        processando: `O robô está puxando ${rotulo} do IXC (pode levar alguns minutos)…`,
+        concluido: r => `Mês ${rotulo} puxado ✓ ${Number(r.ordens || 0).toLocaleString("pt-BR")} OS conferidas, ${Number(r.inseridas || 0).toLocaleString("pt-BR")} movimentação(ões) nova(s).`
+    }, 20 * 60000);
+}
+
 function registrarRoboComando() {
-    const botao = document.getElementById("btnAtualizarRobo");
-    if (botao) botao.addEventListener("click", solicitarAtualizacaoRobo);
+    document.getElementById("btnAtualizarRobo")?.addEventListener("click", solicitarAtualizacaoRobo);
+    document.getElementById("btnPuxarMesRobo")?.addEventListener("click", abrirPuxarMesRobo);
+    document.getElementById("btnConfirmarPuxarMes")?.addEventListener("click", confirmarPuxarMesRobo);
 }

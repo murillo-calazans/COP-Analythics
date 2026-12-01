@@ -9,6 +9,7 @@ const MODULO_DA_SECAO = {
     "enderecos": "clientes",
     "agenda-agendadas": "agendador",   // 1ª aba "Ordens" (relatórios)
     "agenda-hoje": "agendador",        // 2ª aba "Agenda"
+    "agenda-preagendamento": "agendador", // 3ª aba "Pré-agendamento" das terceiras (30/11)
     "escala-hoje": "escala",
     "escala-contatos": "escala",
     "escala-capacidade": "escala",
@@ -122,6 +123,7 @@ function mostrarSecao(nome) {
     if (nome === "operacao-hoje" && typeof renderizarOperacaoHoje === "function") renderizarOperacaoHoje();
     if (nome === "tarefas" && typeof renderizarTarefas === "function") renderizarTarefas();
     if (nome === "agenda-agendadas" && typeof carregarAgendaAgendadas === "function") carregarAgendaAgendadas();
+    if (nome === "agenda-preagendamento" && typeof renderizarPreAgendamento === "function") renderizarPreAgendamento();
     if (nome === "agenda-hoje") {
         const sub = document.getElementById("agendaHojeData");
         if (sub) sub.textContent = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });

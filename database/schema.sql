@@ -800,3 +800,120 @@ create policy "marcar status" on pendencias_cop for update to authenticated
 revoke insert, update, delete on pendencias_cop from authenticated, anon;
 grant select on pendencias_cop to authenticated;
 grant update (status, obs, tratado_por, tratado_em) on pendencias_cop to authenticated;
+
+-- Pedidos de prioridade do comercial (26/11/2026) — ver database/pedidos_prioridade.sql
+create table if not exists pedidos_prioridade (
+    id                uuid primary key,                -- o mesmo id do pedido no comercial
+    criado_em         timestamptz not null,            -- hora do pedido no comercial
+    recebido_em       timestamptz not null default now(),
+    solicitante_nome  text not null,
+    solicitante_email text not null,
+    id_cliente_ixc    text,
+    contrato_ixc      text,
+    os_ixc            text,
+    cliente_nome      text not null,
+    cidade            text not null,
+    bairro            text,
+    tipo              text not null check (tipo in ('instalacao','transferencia','reparo')),
+    motivo            text not null check (motivo in ('venda_em_risco','cliente_b2b','reclamacao','portabilidade','outro')),
+    observacao        text check (char_length(observacao) <= 500),
+    data_desejada     date,
+    status            text not null default 'recebido'
+                      check (status in ('recebido','agendado','recusado','concluido','cancelado')),
+    data_agendada     date,
+    periodo           text check (periodo in ('manha','tarde')),
+    motivo_recusa     text,
+    respondido_por    text,
+    respondido_em     timestamptz,
+    -- preenchido pelo robô ao achar a OS no IXC (status/setor/agenda atuais)
+    ixc_info          jsonb,
+    -- controle do retorno ao comercial
+    retorno_pendente  boolean not null default false,
+    retorno_tentativas int not null default 0,
+    retorno_erro      text,
+    atualizado_em     timestamptz not null default now(),
+    check (coalesce(id_cliente_ixc, contrato_ixc, os_ixc) is not null),
+    check (status <> 'recusado' or motivo_recusa is not null)
+);
+create index if not exists pedidos_prioridade_status on pedidos_prioridade (status);
+create index if not exists pedidos_prioridade_criado on pedidos_prioridade (criado_em desc);
+
+-- toda resposta do COP marca o pedido para retorno ao comercial
+create or replace function pedidos_prioridade_marcar_retorno() returns trigger
+language plpgsql as $$
+begin
+    new.atualizado_em := now();
+    if new.status is distinct from old.status or new.data_agendada is distinct from old.data_agendada
+       or new.periodo is distinct from old.periodo or new.motivo_recusa is distinct from old.motivo_recusa
+       or new.os_ixc is distinct from old.os_ixc then
+        -- cancelamento vem do próprio comercial: não precisa devolver
+        if new.status <> 'cancelado' then
+            new.retorno_pendente := true; new.retorno_tentativas := 0; new.retorno_erro := null;
+        end if;
+    end if;
+    return new;
+end $$;
+drop trigger if exists pedidos_prioridade_retorno on pedidos_prioridade;
+create trigger pedidos_prioridade_retorno before update on pedidos_prioridade
+    for each row execute function pedidos_prioridade_marcar_retorno();
+
+alter table pedidos_prioridade enable row level security;
+drop policy if exists "leitura autenticada" on pedidos_prioridade;
+create policy "leitura autenticada" on pedidos_prioridade for select to authenticated
+    using (exists (select 1 from perfis where id = auth.uid()));
+drop policy if exists "responder pedido" on pedidos_prioridade;
+create policy "responder pedido" on pedidos_prioridade for update to authenticated
+    using (exists (select 1 from perfis where id = auth.uid()))
+    with check (exists (select 1 from perfis where id = auth.uid()) and status <> 'cancelado');
+revoke insert, update, delete on pedidos_prioridade from authenticated, anon;
+grant select on pedidos_prioridade to authenticated;
+grant update (status, data_agendada, periodo, motivo_recusa, os_ixc, respondido_por, respondido_em) on pedidos_prioridade to authenticated;
+
+-- retorno ao comercial: a cada minuto, só o que tiver retorno_pendente (a função sai na hora se não houver nada)
+-- troque TROQUE_PELA_CHAVE_ENTRADA pelo valor do secret CHAVE_ENTRADA antes de rodar
+select cron.unschedule('prioridade-retorno') where exists (select 1 from cron.job where jobname = 'prioridade-retorno');
+select cron.schedule('prioridade-retorno', '* * * * *', $$
+    select net.http_post(
+        url     := 'https://tdeyuiicayhcxsikzotj.supabase.co/functions/v1/prioridade-receber?acao=retorno',
+        headers := '{"Content-Type": "application/json", "x-integracao-chave": "TROQUE_PELA_CHAVE_ENTRADA"}'::jsonb,
+        body    := '{}'::jsonb
+    )
+    where exists (select 1 from pedidos_prioridade where retorno_pendente and retorno_tentativas < 10);
+$$);
+
+
+-- ============================================================================
+-- Pré-agendamento das terceiras (30/11/2026)
+-- O robô (C:\cop-robo\programacao) grava aqui a proposta do dia seguinte (16h30) com o service key.
+-- O site (Gestão de Ordens > Pré-agendamento) mostra a lista por terceira/área; quem é admin/editor
+-- escolhe Manter/Retirar, ajusta hora e vagas e clica "Começar agendamento" (status 'aprovada')
+-- ou "Recalcular" (status 'recalcular'). O bot lê esses pedidos a cada 20 s e o robô grava no IXC;
+-- no fim o robô devolve status 'feita' + resultado (✅/❌ por OS e mensagens dos grupos).
+-- Também consta no fim de database/schema.sql.
+-- ============================================================================
+create table if not exists programacao_propostas (
+    dia           date primary key,                 -- dia da programação (alvo)
+    proposta      jsonb not null,                   -- proposta do robô (terceiras > áreas > itens, fora, alertas)
+    status        text not null default 'revisao'
+                  check (status in ('revisao','aprovada','na_fila','executando','feita','recalcular','recalculando','erro')),
+    escolhas      jsonb,                            -- { itens: { "<id>": { manter, hora } }, adicionadas: [ { id, terceira, area, hora } ] }
+    capacidades   jsonb,                            -- { "<nome da área>": vagas } p/ recalcular
+    resultado     jsonb,                            -- { ok, total, porOs: { "<id>": "ok" | erro }, grupos: [texto], contato: [linha] }
+    pedido_por    text,
+    pedido_em     timestamptz,
+    atualizado_em timestamptz not null default now()
+);
+
+alter table programacao_propostas enable row level security;
+drop policy if exists "leitura autenticada" on programacao_propostas;
+create policy "leitura autenticada" on programacao_propostas for select to authenticated
+    using (exists (select 1 from perfis where id = auth.uid()));
+drop policy if exists "aprovar ou recalcular" on programacao_propostas;
+create policy "aprovar ou recalcular" on programacao_propostas for update to authenticated
+    using (exists (select 1 from perfis where id = auth.uid() and papel in ('admin','editor')))
+    with check (exists (select 1 from perfis where id = auth.uid() and papel in ('admin','editor'))
+                and status in ('aprovada','recalcular'));
+-- o site só escreve as escolhas e o pedido; a proposta/resultado é só do robô (service key)
+revoke insert, update, delete on programacao_propostas from authenticated, anon;
+grant select on programacao_propostas to authenticated;
+grant update (status, escolhas, capacidades, pedido_por, pedido_em, atualizado_em) on programacao_propostas to authenticated;

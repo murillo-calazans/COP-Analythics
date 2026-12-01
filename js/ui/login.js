@@ -156,6 +156,7 @@ function aplicarGateDePapel() {
     const botaoLimpar = document.getElementById("btnLimparDados");
     const botaoLogs = document.getElementById("btnAbrirLogs");
     const botaoAtualizarRobo = document.getElementById("btnAtualizarRobo");
+    const botaoPuxarMesRobo = document.getElementById("btnPuxarMesRobo");
     const cardDiagnosticosNaoResolvidos = document.getElementById("cardDiagnosticosNaoResolvidos");
 
     const operacao = podeEditarOperacao();
@@ -165,6 +166,7 @@ function aplicarGateDePapel() {
     if (botaoLimpar) botaoLimpar.hidden = !operacao;
     if (botaoLogs) botaoLogs.hidden = !operacao;
     if (botaoAtualizarRobo) botaoAtualizarRobo.hidden = !operacao;
+    if (botaoPuxarMesRobo) botaoPuxarMesRobo.hidden = !admin;
     if (cardDiagnosticosNaoResolvidos) cardDiagnosticosNaoResolvidos.hidden = !importar;
 
     document.querySelectorAll('[data-secao="configuracoes"]').forEach(el => { el.hidden = !admin; });

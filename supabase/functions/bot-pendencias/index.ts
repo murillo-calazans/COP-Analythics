@@ -193,7 +193,10 @@ async function tratarMensagem(data: Record<string, any>) {
     }
 
     const { data: cfg } = await supabase.from("bot_config").select("*").eq("id", 1).single();
-    if (grupo === cfg?.grupo_cobranca_jid) return;
+    if (grupo === cfg?.grupo_cobranca_jid) {
+        if (texto.toLowerCase() === "!relatorio" || texto.toLowerCase() === "!relatório") await relatorio();
+        return;
+    }
 
     const { data: mons } = await supabase.from("bot_monitorados").select("*");
     const monitorados = (mons ?? []) as Monitorado[];
@@ -306,6 +309,87 @@ async function verificar() {
     return { ok: true, alertas: vencidas.length };
 }
 
+// ---------- relatório diário ----------
+// Resumo do dia (00h até agora, Brasília) por número monitorado,
+// mais o que ficou sem resposta de dias anteriores. Chamado pelo
+// pg_cron (?acao=relatorio) no fim do expediente ou pelo comando
+// "!relatorio" no grupo de cobrança.
+
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+async function relatorio() {
+    const { data: cfg } = await supabase.from("bot_config").select("*").eq("id", 1).single();
+    const config = cfg as Config;
+    if (!config?.grupo_cobranca_jid) return { ok: true, motivo: "grupo de cobrança não definido" };
+
+    const agora = new Date();
+    const l = paraBrasilia(agora);
+    const inicioDia = deBrasilia(new Date(Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate())));
+
+    const { data: doDia } = await supabase.from("bot_pendencias")
+        .select("*").gte("mencionado_em", inicioDia.toISOString()).order("mencionado_em");
+    const { data: antigas } = await supabase.from("bot_pendencias")
+        .select("*").is("respondido_em", null).lt("mencionado_em", inicioDia.toISOString()).order("mencionado_em");
+    const { data: mons } = await supabase.from("bot_monitorados").select("*");
+    const monitorados = (mons ?? []) as Monitorado[];
+    const lista = doDia ?? [];
+
+    const data = `${String(l.getUTCDate()).padStart(2, "0")}/${String(l.getUTCMonth() + 1).padStart(2, "0")} (${DIAS[l.getUTCDay()]})`;
+    const partes: string[] = [`📊 *Relatório de pendências — ${data}*`];
+
+    if (lista.length === 0) partes.push("Nenhuma marcação hoje.");
+
+    for (const m of monitorados) {
+        const doNumero = lista.filter(p => p.numero === m.numero);
+        if (doNumero.length === 0) {
+            partes.push(`*${m.rotulo}*\n• Nenhuma marcação hoje`);
+            continue;
+        }
+        const respondidas = doNumero.filter(p => p.respondido_em);
+        const tempos = await Promise.all(respondidas.map(async p => ({
+            min: Math.max(0, Math.round(
+                (new Date(p.respondido_em).getTime() - inicioUtil(new Date(p.mencionado_em), config).getTime()) / MINUTO_MS)),
+            grupo: p.grupo_jid,
+        })));
+        const linhas = [
+            `*${m.rotulo}*`,
+            `• Marcações: ${doNumero.length} · respondidas ${respondidas.length} · sem resposta ${doNumero.length - respondidas.length}`,
+        ];
+        if (tempos.length > 0) {
+            const medio = Math.round(tempos.reduce((s, t) => s + t.min, 0) / tempos.length);
+            const maior = tempos.reduce((a, b) => (b.min > a.min ? b : a));
+            const noPrazo = tempos.filter(t => t.min <= config.intervalo_min).length;
+            linhas.push(`• Tempo médio de resposta: ${medio} min · maior: ${maior.min} min (${await nomeDoGrupo(maior.grupo, monitorados)})`);
+            linhas.push(`• Respondidas em até ${config.intervalo_min} min: ${noPrazo} de ${tempos.length}`);
+        }
+        const cobradas = doNumero.filter(p => p.alertas_enviados > 0).length;
+        if (cobradas > 0) linhas.push(`• Precisaram de cobrança: ${cobradas}`);
+        partes.push(linhas.join("\n"));
+    }
+
+    const pendentes = [...(antigas ?? []), ...lista.filter(p => !p.respondido_em)];
+    if (pendentes.length > 0) {
+        const itens: string[] = [];
+        for (const p of pendentes.slice(0, 15)) {
+            const m = monitorados.find(x => x.numero === p.numero);
+            itens.push(`• ${m?.rotulo ?? p.numero} em ${await nomeDoGrupo(p.grupo_jid, monitorados)} desde ${horaBrasilia(new Date(p.mencionado_em))} (${p.autor_nome ?? "?"})`);
+        }
+        if (pendentes.length > 15) itens.push(`• … e mais ${pendentes.length - 15}`);
+        partes.push(`⏳ *Ainda sem resposta (${pendentes.length})*\n${itens.join("\n")}`);
+    }
+
+    if (lista.length > 0) {
+        const porGrupo = new Map<string, number>();
+        for (const p of lista) porGrupo.set(p.grupo_jid, (porGrupo.get(p.grupo_jid) ?? 0) + 1);
+        const top = [...porGrupo.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+        const nomes = await Promise.all(top.map(async ([g, n]) => `${await nomeDoGrupo(g, monitorados)} (${n})`));
+        partes.push(`👥 *Grupos com mais marcações:* ${nomes.join(", ")}`);
+    }
+
+    await enviarTexto(config.grupo_cobranca_jid, partes.join("\n\n"));
+    return { ok: true, marcacoes: lista.length };
+}
+
 // ---------- entrada ----------
 
 Deno.serve(async (req: Request) => {
@@ -314,6 +398,7 @@ Deno.serve(async (req: Request) => {
 
     try {
         if (url.searchParams.get("acao") === "verificar") return json(await verificar());
+        if (url.searchParams.get("acao") === "relatorio") return json(await relatorio());
 
         const corpo = await req.json().catch(() => ({}));
         const evento = String(corpo?.event ?? "").toLowerCase().replace("_", ".");

@@ -1,0 +1,350 @@
+// Gestão de Ordens > Pré-agendamento (30/11/2026): programação do dia seguinte das terceiras (Technomais / Conect Veloz).
+// O robô (C:\cop-robo\programacao) grava a proposta às 16h30 na tabela programacao_propostas (database/programacao_propostas.sql).
+// Aqui: lista por terceira > área, Manter/Retirar, hora, vagas (Recalcular), + OS e "Começar agendamento"
+// (status 'aprovada'). O bot lê o pedido em até ~20 s e o robô grava no IXC; no fim volta 'feita' + resultado.
+// Reparo pós-instalação: bloco próprio, NÃO ocupa vaga. Escrever: admin/editor (RLS). Sem realtime: confere o
+// status a cada 15 s enquanto a aba está aberta (só 2 colunas, para não gastar egress).
+(function () {
+    "use strict";
+
+    const TABELA = "programacao_propostas";
+    const SEC = "secao-agenda-preagendamento";
+    const HORAS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+    const DIAS = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
+    const STATUS = {
+        revisao: ["Aguardando revisão", ""], aprovada: ["Pedido enviado – aguardando o robô", "vai"], na_fila: ["Na fila do robô", "vai"],
+        executando: ["Robô agendando no IXC…", "vai"], feita: ["Gravado no IXC", "ok"], recalcular: ["Recalculando – aguardando o robô", "vai"],
+        recalculando: ["Robô recalculando a proposta…", "vai"], erro: ["Erro – ver com o COP", "erro"]
+    };
+    const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), aviso: null, timer: null, carregando: false };
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const hh = h => String(Math.floor(h)).padStart(2, "0") + "h" + (h % 1 ? "30" : "");
+    const podeEditar = () => typeof podeEditarOperacao === "function" ? podeEditarOperacao() : (typeof ehAdmin === "function" && ehAdmin());
+    const hojeISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const ehPos = i => !!(i.pos || /REPARO P[OÓ]S/i.test(i.assunto || ""));
+
+    const CSS = `
+#${SEC} .pa-topo{ display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:14px; }
+#${SEC} .pa-sub{ color:var(--cor-texto-suave); font-size:12.5px; }
+#${SEC} .pa-status{ font-size:12.5px; font-weight:600; padding:5px 12px; border-radius:99px; background:#eff6ff; border:1px solid #bfdbfe; color:var(--cor-primaria); }
+#${SEC} .pa-status.ok{ background:#f0fdf4; border-color:#bbf7d0; color:#16a34a; }
+#${SEC} .pa-status.vai{ background:#fffbeb; border-color:#fde68a; color:#b45309; }
+#${SEC} .pa-status.erro{ background:#fef2f2; border-color:#fecaca; color:#dc2626; }
+html[data-tema="dark"] #${SEC} .pa-status{ background:rgba(59,130,246,.1); border-color:rgba(59,130,246,.3); }
+html[data-tema="dark"] #${SEC} .pa-status.ok{ background:rgba(34,197,94,.1); border-color:rgba(34,197,94,.3); color:#4ade80; }
+html[data-tema="dark"] #${SEC} .pa-status.vai{ background:rgba(245,158,11,.1); border-color:rgba(245,158,11,.3); color:#fbbf24; }
+html[data-tema="dark"] #${SEC} .pa-status.erro{ background:rgba(239,68,68,.1); border-color:rgba(239,68,68,.3); color:#f87171; }
+#${SEC} select, #${SEC} input{ font:inherit; color:var(--cor-texto); background:var(--cor-fundo-card); border:1px solid var(--cor-borda); border-radius:8px; padding:6px 8px; }
+#${SEC} .pa-btn{ display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:9px; cursor:pointer; border:1px solid var(--cor-borda);
+    background:var(--cor-fundo-card); color:var(--cor-texto); font:inherit; font-size:13px; font-weight:600; white-space:nowrap; }
+#${SEC} .pa-btn:hover{ border-color:var(--cor-primaria); }
+#${SEC} .pa-btn.prim{ background:var(--cor-primaria); border-color:var(--cor-primaria); color:#fff; }
+#${SEC} .pa-btn:disabled{ opacity:.5; cursor:not-allowed; }
+#${SEC} .pa-aviso{ margin-bottom:12px; padding:9px 12px; border-radius:10px; font-size:13px; background:#dcfce7; color:#15803d; }
+#${SEC} .pa-aviso.erro{ background:#fee2e2; color:#b91c1c; }
+html[data-tema="dark"] #${SEC} .pa-aviso{ background:#14391f; color:#86efac; }
+html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5; }
+#${SEC} .pa-abas{ display:flex; gap:4px; border-bottom:1px solid var(--cor-borda); margin-bottom:14px; }
+#${SEC} .pa-aba{ background:none; border:0; border-bottom:3px solid transparent; padding:9px 16px; font:inherit; font-weight:600; color:var(--cor-texto-suave); cursor:pointer; }
+#${SEC} .pa-aba.ativa{ color:var(--cor-primaria); border-bottom-color:var(--cor-primaria); }
+#${SEC} .pa-aba .n{ font-size:11.5px; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); border-radius:99px; padding:1px 8px; margin-left:6px; }
+#${SEC} .pa-add{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+#${SEC} .pa-add input{ width:150px; }
+#${SEC} .pa-card{ background:var(--cor-fundo-card); border:1px solid var(--cor-borda); border-radius:12px; margin-bottom:16px; overflow:hidden; }
+#${SEC} .pa-card-cab{ display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--cor-borda); flex-wrap:wrap; }
+#${SEC} .pa-card-cab h3{ margin:0; font-size:16px; }
+#${SEC} .pa-vagas{ display:flex; align-items:center; gap:8px; font-size:13px; color:var(--cor-texto-suave); }
+#${SEC} .pa-vagas input{ width:58px; text-align:center; font-weight:700; padding:4px 6px; }
+#${SEC} .pa-barra{ width:130px; height:8px; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); border-radius:99px; overflow:hidden; }
+#${SEC} .pa-barra i{ display:block; height:100%; background:var(--cor-primaria); }
+#${SEC} .pa-barra.cheia i{ background:#d97706; } #${SEC} .pa-barra.estourou i{ background:#dc2626; }
+#${SEC} .pa-uso{ font-weight:700; color:var(--cor-texto); font-variant-numeric:tabular-nums; }
+#${SEC} .pa-alerta-t{ font-size:12px; color:#d97706; font-weight:600; }
+#${SEC} .pa-secao{ padding:4px 16px 6px; font-size:11.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--cor-texto-suave); margin-top:10px; }
+#${SEC} .pa-secao.pos{ color:#dc2626; }
+#${SEC} .pa-linha{ display:grid; grid-template-columns:70px 82px minmax(110px,1.1fr) minmax(140px,1.5fr) minmax(150px,2fr) 180px; gap:10px; align-items:center; padding:8px 16px; border-top:1px solid var(--cor-borda); font-size:13.5px; }
+#${SEC} .pa-linha.ja{ background:var(--cor-fundo-elevado); color:var(--cor-texto-suave); }
+#${SEC} .pa-linha.ret{ background:rgba(220,38,38,.06); } #${SEC} .pa-linha.ret .pa-os, #${SEC} .pa-linha.ret .pa-bairro{ text-decoration:line-through; color:var(--cor-texto-suave); }
+#${SEC} .pa-os{ font-weight:700; cursor:pointer; color:var(--cor-primaria); background:none; border:0; padding:0; text-align:left; font:inherit; font-weight:700; }
+#${SEC} .pa-bairro{ font-weight:600; }
+#${SEC} .pa-cli{ font-size:12.5px; color:var(--cor-texto-suave); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#${SEC} .pa-chips{ display:flex; gap:5px; flex-wrap:wrap; }
+#${SEC} .pa-chip{ font-size:11.5px; padding:2px 8px; border-radius:99px; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); }
+#${SEC} .pa-chip.pos{ color:#dc2626; border-color:rgba(220,38,38,.35); font-weight:600; }
+#${SEC} .pa-chip.pediu{ color:#16a34a; border-color:rgba(22,163,74,.35); font-weight:600; }
+#${SEC} .pa-chip.nm{ color:#d97706; border-color:rgba(217,119,6,.35); font-weight:600; }
+#${SEC} .pa-chip.volta{ color:var(--cor-primaria); border-color:rgba(37,99,235,.35); font-weight:600; }
+#${SEC} .pa-tog{ display:inline-flex; border:1px solid var(--cor-borda); border-radius:8px; overflow:hidden; justify-self:end; }
+#${SEC} .pa-tog button{ border:0; background:var(--cor-fundo-card); padding:6px 11px; cursor:pointer; font:inherit; font-weight:600; font-size:12.5px; color:var(--cor-texto-suave); }
+#${SEC} .pa-tog button.on.m{ background:#16a34a; color:#fff; } #${SEC} .pa-tog button.on.r{ background:#dc2626; color:#fff; }
+#${SEC} .pa-res{ justify-self:end; font-size:12.5px; font-weight:700; white-space:nowrap; }
+#${SEC} .pa-res.ok{ color:#16a34a; } #${SEC} .pa-res.erro{ color:#dc2626; white-space:normal; text-align:right; } #${SEC} .pa-res.cinza{ color:var(--cor-texto-suave); }
+#${SEC} .pa-msgs{ grid-column:1/-1; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); border-radius:8px; padding:8px 12px; font-size:12.5px; }
+#${SEC} .pa-msgs div+div{ margin-top:6px; padding-top:6px; border-top:1px dashed var(--cor-borda); }
+#${SEC} .pa-msgs b{ color:var(--cor-texto-suave); font-weight:600; margin-right:6px; }
+#${SEC} details.pa-fora{ border-top:1px solid var(--cor-borda); }
+#${SEC} details.pa-fora summary{ padding:9px 16px; cursor:pointer; color:var(--cor-texto-suave); font-size:13px; font-weight:600; }
+#${SEC} .pa-fora-l{ display:flex; gap:10px; align-items:center; padding:5px 16px 5px 30px; font-size:13px; }
+#${SEC} .pa-fora-l .mot{ color:var(--cor-texto-suave); flex:1; }
+#${SEC} .pa-alertas{ background:var(--cor-fundo-card); border:1px solid rgba(217,119,6,.4); border-radius:12px; margin-bottom:16px; overflow:hidden; }
+#${SEC} .pa-alertas h4{ margin:0; padding:10px 16px; background:rgba(217,119,6,.08); color:#d97706; font-size:14px; }
+#${SEC} .pa-al{ padding:6px 16px; border-top:1px solid var(--cor-borda); font-size:13px; }
+#${SEC} .pa-al .q{ color:var(--cor-texto-suave); }
+#${SEC} .pa-rodape{ position:sticky; bottom:0; background:var(--cor-fundo-card); border:1px solid var(--cor-borda); border-radius:12px; box-shadow:0 -4px 16px rgba(15,23,42,.08);
+    padding:10px 16px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:8px; z-index:3; }
+#${SEC} .pa-rodape .pa-btn.prim{ margin-left:auto; padding:10px 20px; font-size:14.5px; }
+#${SEC} .pa-grupo{ border:1px solid var(--cor-borda); border-radius:10px; margin-top:10px; background:var(--cor-fundo-card); }
+#${SEC} .pa-grupo-cab{ display:flex; align-items:center; padding:8px 12px; border-bottom:1px solid var(--cor-borda); font-weight:700; font-size:13px; }
+#${SEC} .pa-grupo-cab .pa-btn{ margin-left:auto; padding:3px 10px; font-size:12px; }
+#${SEC} .pa-grupo pre{ margin:0; padding:10px 12px; white-space:pre-wrap; font:12.5px/1.5 inherit; font-family:inherit; max-height:320px; overflow:auto; }
+@media (max-width:820px){
+  #${SEC} .pa-linha{ grid-template-columns:62px 1fr auto; row-gap:4px; }
+  #${SEC} .pa-linha .pa-bairro{ grid-column:2/4; } #${SEC} .pa-linha .pa-cli, #${SEC} .pa-linha .pa-chips{ grid-column:1/-1; }
+  #${SEC} .pa-linha .pa-tog, #${SEC} .pa-linha .pa-res{ grid-column:3; grid-row:1; }
+  #${SEC} .pa-barra{ width:80px; }
+}`;
+
+    // ---------- dados
+    async function carregarLista() {
+        const { data, error } = await supabaseClient.from(TABELA).select("dia, status, atualizado_em").gte("dia", hojeISO()).order("dia");
+        if (error) throw error;
+        estado.linhas = data || [];
+        if (!estado.dia || !estado.linhas.some(l => l.dia === estado.dia)) {
+            const rev = estado.linhas.filter(l => l.status === "revisao");
+            estado.dia = (rev[rev.length - 1] || estado.linhas[estado.linhas.length - 1] || {}).dia || null;
+        }
+    }
+    async function carregarDia() {
+        if (!estado.dia) { estado.reg = null; return; }
+        const { data, error } = await supabaseClient.from(TABELA).select("*").eq("dia", estado.dia).maybeSingle();
+        if (error) throw error;
+        estado.reg = data;
+        // escolhas: começa pelo que a proposta já tem (TIRAR do WhatsApp = retirada)
+        const it = {}, caps = {};
+        for (const t of data?.proposta?.terceiras || []) for (const a of t.areas) {
+            caps[a.nome] = a.capacidade;
+            for (const i of a.itens) if (!i.ja) it[i.id] = { manter: !i.removida || i.feito, hora: i.hora };
+        }
+        estado.escolhas = { itens: it, adicionadas: [] };
+        estado.caps = caps;
+    }
+    const editavel = () => podeEditar() && estado.reg && ["revisao", "feita", "erro"].includes(estado.reg.status);
+
+    // ---------- desenho
+    function chips(i) {
+        const c = [];
+        if (i.origem && /volta/.test(i.origem)) c.push(`<span class="pa-chip volta">${esc(i.origem)}</span>`);
+        else if (i.origem === "interna") c.push(`<span class="pa-chip">vem do interno</span>`);
+        else if (i.origem === "adicionada no site" || i.manual) c.push(`<span class="pa-chip volta">adicionada no site</span>`);
+        for (const o of i.obs || []) {
+            const k = /reparo p/.test(o) ? "pos" : /pediu para esse dia|pediu urg/.test(o) ? "pediu" : /não mexeu|sobrou/.test(o) ? "nm" : "";
+            c.push(`<span class="pa-chip ${k}">${esc(o)}</span>`);
+        }
+        return c.join("");
+    }
+    function ladoDireito(i, k) {
+        const res = estado.reg.resultado?.porOs?.[i.id];
+        if (i.ja) return `<span class="pa-res cinza" title="${i.reag ? "reagendada hoje" : "já estava marcada"}">✅ já marcada${i.reag ? " · 🔁 hoje" : ""}</span>`;
+        if (i.feito || res === "ok") return `<span class="pa-res ok">✅ agendada</span>`;
+        const e = estado.escolhas.itens[i.id] || { manter: true };
+        if (res && res !== "ok" && !/retirada no site/.test(res) && !editavel()) return `<span class="pa-res erro">❌ ${esc(res)}</span>`;
+        if (!editavel()) return `<span class="pa-res cinza">${e.manter ? "⏳ aguardando" : "— retirada"}</span>`;
+        return `${res && res !== "ok" && e.manter ? `<span class="pa-res erro" style="grid-column:1/-1;justify-self:start">❌ última tentativa: ${esc(res)}</span>` : ""}
+            <span class="pa-tog"><button class="m ${e.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!e.manter ? "on" : ""}" data-r="${k}">Retirar</button></span>`;
+    }
+    function linha(i) {
+        const e = estado.escolhas.itens[i.id], ret = !i.ja && !i.feito && e && !e.manter, k = esc(i.id);
+        const hora = i.ja || i.feito || !editavel() ? `<span>${hh(e?.hora ?? i.hora)}</span>`
+            : `<select data-h="${k}">${HORAS.map(x => `<option value="${x}" ${x === (e?.hora ?? i.hora) ? "selected" : ""}>${String(x).padStart(2, "0")}h</option>`).join("")}</select>`;
+        let h = `<div class="pa-linha ${i.ja ? "ja" : ""} ${ret ? "ret" : ""}">${hora}
+            <button class="pa-os" data-os="${k}" title="ver mensagens">${k}</button>
+            <span class="pa-bairro">${esc(i.bairro)}${i.rota ? ` <span class="pa-sub">${esc(i.rota)}</span>` : ""}</span>
+            <span class="pa-cli" title="${esc(i.cliente)}">${esc(i.assunto || "")}${i.cliente ? " · " + esc(i.cliente) : ""}</span>
+            <span class="pa-chips">${chips(i)}</span>${ladoDireito(i, k)}`;
+        if (estado.abertos.has(String(i.id))) h += `<div class="pa-msgs">${(i.msgs || []).length ? i.msgs.map(m => `<div><b>${esc(m.d)}</b>${esc(m.m)}</div>`).join("") : "Sem mensagens no retrato do robô."}</div>`;
+        return h + `</div>`;
+    }
+    const usadas = a => a.itens.filter(i => !ehPos(i) && (i.ja || i.feito || estado.escolhas.itens[i.id]?.manter !== false)).length
+        + estado.escolhas.adicionadas.filter(n => n.area === a.nome).length;
+
+    function desenhar() {
+        const alvo = $("agendaPreAgendamentoConteudo"); if (!alvo) return;
+        let h = estado.aviso ? `<div class="pa-aviso ${estado.aviso.erro ? "erro" : ""}">${esc(estado.aviso.texto)}</div>` : "";
+        const r = estado.reg;
+        const seletor = estado.linhas.length > 1 ? `<select data-dia>${estado.linhas.map(l => `<option value="${l.dia}" ${l.dia === estado.dia ? "selected" : ""}>${DIAS[new Date(l.dia + "T12:00").getDay()]} ${l.dia.slice(8)}/${l.dia.slice(5, 7)}</option>`).join("")}</select>` : "";
+        if (!r) {
+            alvo.innerHTML = h + `<p class="pa-sub">Nenhuma proposta para hoje em diante. O robô monta a do dia seguinte às 16h30 (seg–sex).</p>`;
+            return;
+        }
+        const P = r.proposta, [stTxt, stCls] = STATUS[r.status] || [r.status, ""];
+        h += `<div class="pa-topo">${seletor}<b>Programação de ${DIAS[new Date(P.alvoISO + "T12:00").getDay()]} ${esc(P.alvoBR)}</b>
+            <span class="pa-sub">proposta das ${new Date(P.criadaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${r.pedido_por ? ` · último pedido: ${esc(r.pedido_por)} ${r.pedido_em ? new Date(r.pedido_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : ""}` : ""}</span>
+            <span class="pa-status ${stCls}" style="margin-left:auto">${esc(stTxt)}</span>
+            <button class="pa-btn" data-acao="atualizar" title="Recarregar">↻</button></div>`;
+        if (!podeEditar()) h += `<div class="pa-aviso">Só leitura – quem é admin/editor revisa e começa o agendamento.</div>`;
+        // resultado (mensagens dos grupos e contato)
+        if (r.status === "feita" && r.resultado) {
+            const R = r.resultado;
+            h += `<div class="pa-aviso">✅ ${R.ok} de ${R.total} OS gravadas no IXC às ${new Date(R.em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.</div>`;
+            (R.grupos || []).forEach((g, k) => h += `<div class="pa-grupo"><div class="pa-grupo-cab">Mensagem do grupo ${k + 1}<button class="pa-btn" data-copiar="g${k}">Copiar</button></div><pre>${esc(g)}</pre></div>`);
+            const ct = [...(R.contato || []), ...((R.semData || []).length ? ["", "Sem nova data – combinar com o cliente:", ...R.semData] : [])];
+            if (ct.length) h += `<div class="pa-grupo"><div class="pa-grupo-cab">📞 COP: contatar clientes (data mudou)<button class="pa-btn" data-copiar="c">Copiar</button></div><pre>${esc(ct.join("\n"))}</pre></div>`;
+            h += `<div style="height:14px"></div>`;
+        }
+        // abas
+        h += `<div class="pa-abas">${P.terceiras.map((t, k) => {
+            const n = t.areas.reduce((s, a) => s + a.itens.filter(i => !i.ja && !i.feito && estado.escolhas.itens[i.id]?.manter !== false).length, 0) + estado.escolhas.adicionadas.filter(x => x.terceira === t.nome).length;
+            return `<button class="pa-aba ${k === estado.aba ? "ativa" : ""}" data-aba="${k}">${esc(t.nome)}<span class="n">${n} p/ agendar</span></button>`; }).join("")}</div>`;
+        const t = P.terceiras[estado.aba] || P.terceiras[0];
+        if (editavel()) h += `<div class="pa-add"><input id="paAddId" placeholder="Nº da OS" inputmode="numeric">
+            <select id="paAddArea">${t.areas.map(a => `<option>${esc(a.nome)}</option>`).join("")}</select>
+            <select id="paAddHora">${HORAS.map(x => `<option value="${x}">${String(x).padStart(2, "0")}h</option>`).join("")}</select>
+            <button class="pa-btn" data-acao="add">+ Adicionar OS</button><span class="pa-sub">o robô confere a OS no IXC antes de agendar</span></div>`;
+        // alertas
+        const cob = (t.cobrar || []), reag = t.reagendarCop || [], man = t.contatoManual || [];
+        if (cob.length || reag.length || man.length) {
+            h += `<div class="pa-alertas"><h4>⚠️ Atenção – ${esc(t.nome)}</h4>`;
+            for (const x of cob.filter(x => x.mexeu)) h += `<div class="pa-al">👷 <b>${esc(x.id)}</b> ${esc(x.bairro)} <span class="q">– ${esc(x.tecnico)}${x.hora != null ? " · " + hh(x.hora) : ""} · ${x.entra ? "entra nesta lista" : "sem vaga: cobrar o técnico p/ reagendar e avisar o cliente"}</span></div>`;
+            for (const x of reag) h += `<div class="pa-al">📌 <b>${esc(x.id)}</b> ${esc(x.bairro)} <span class="q">– terceira não mexeu (${esc(x.filial)}) · o COP reagenda p/ ${esc(String(x.dataBR).slice(0, 5))} ${hh(x.hora)} ao começar o agendamento${x.feito ? " ✅" : ""}</span></div>`;
+            for (const x of man.filter(x => !cob.some(c => c.mexeu && String(c.id) === String(x.id)))) h += `<div class="pa-al">📞 <b>${esc(x.id)}</b> ${esc(x.bairro)} <span class="q">– ${esc(x.cliente || "")} · ${esc(x.motivo)}</span></div>`;
+            h += `</div>`;
+        }
+        // áreas
+        t.areas.forEach(a => {
+            const cap = estado.caps[a.nome] ?? a.capacidade, u = usadas(a), pct = cap ? Math.min(100, u / cap * 100) : 100;
+            const cls = u > cap ? "estourou" : u === cap ? "cheia" : "";
+            h += `<section class="pa-card"><div class="pa-card-cab"><h3>${esc(a.nome)}</h3>
+                <span class="pa-vagas">vagas <input type="number" min="0" value="${cap}" data-cap="${esc(a.nome)}" ${editavel() ? "" : "disabled"}></span>
+                <span class="pa-vagas"><span class="pa-barra ${cls}"><i style="width:${pct}%"></i></span><span class="pa-uso">${u}/${cap}</span></span>
+                ${u > cap ? `<span class="pa-alerta-t">passou ${u - cap} da capacidade</span>` : u < cap ? `<span class="pa-sub">${cap - u} vaga(s) livre(s)</span>` : ""}</div>`;
+            const pos = a.itens.filter(ehPos), ja = a.itens.filter(i => i.ja && !ehPos(i)), nov = a.itens.filter(i => !i.ja && !ehPos(i));
+            const add = estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome);
+            if (pos.length) { h += `<div class="pa-secao pos">🛠️ Reparo pós-instalação (${pos.length}) – garantia, não ocupa vaga</div>`; pos.forEach(i => h += linha(i)); }
+            if (ja.length) { h += `<div class="pa-secao">Já marcadas (${ja.length})</div>`; ja.forEach(i => h += linha(i)); }
+            h += `<div class="pa-secao">Para agendar (${nov.filter(i => i.feito || estado.escolhas.itens[i.id]?.manter !== false).length + add.length} de ${nov.length + add.length})</div>`;
+            if (!nov.length && !add.length) h += `<div class="pa-linha" style="display:block;color:var(--cor-texto-suave)">Nenhuma OS nova nesta área.</div>`;
+            nov.forEach(i => h += linha(i));
+            add.forEach((n, k) => h += `<div class="pa-linha"><span>${hh(n.hora)}</span><span class="pa-os">${esc(n.id)}</span><span class="pa-bairro">${esc(n.bairro || "–")}</span>
+                <span class="pa-cli">${esc(n.motivo || "")}</span><span class="pa-chips"><span class="pa-chip volta">adicionada por você</span></span>
+                <span class="pa-tog"><button class="r on" data-desfaz="${esc(n.id)}">Desfazer</button></span></div>`);
+            if ((a.fora || []).length) {
+                h += `<details class="pa-fora"><summary>🚫 Ficaram de fora (${a.fora.length}) – motivo${editavel() ? " e opção de incluir" : ""}</summary>`;
+                a.fora.forEach(f => h += `<div class="pa-fora-l"><b>${esc(f.id)}</b> ${esc(f.bairro)} <span class="mot">– ${esc(f.motivo)}${f.cliente ? " · " + esc(f.cliente) : ""}</span>${editavel() && !add.some(n => String(n.id) === String(f.id)) ? `<button class="pa-btn" data-incluir="${esc(a.nome)}|${esc(f.id)}">+ Incluir</button>` : ""}</div>`);
+                h += `</details>`;
+            }
+            h += `</section>`;
+        });
+        // rodapé
+        let m = 0, ret = 0;
+        P.terceiras.forEach(t => t.areas.forEach(a => a.itens.forEach(i => { if (i.ja || i.feito) return; estado.escolhas.itens[i.id]?.manter === false ? ret++ : m++; })));
+        m += estado.escolhas.adicionadas.length;
+        const mudouCap = P.terceiras.some(t => t.areas.some(a => (estado.caps[a.nome] ?? a.capacidade) !== a.capacidade));
+        h += `<div class="pa-rodape"><span><b style="font-size:16px">${m}</b> para agendar · <b>${ret}</b> retirada(s)</span>
+            ${editavel() ? `<button class="pa-btn" data-acao="recalcular" ${mudouCap ? "" : "disabled"} title="Refaz a proposta com as vagas novas (as escolhas desta tela se perdem)">↻ Recalcular com as vagas novas</button>
+            <button class="pa-btn prim" data-acao="comecar" ${m ? "" : "disabled"}>▶ Começar agendamento</button>` : ""}</div>`;
+        alvo.innerHTML = h;
+    }
+
+    // ---------- ações
+    async function gravarPedido(campos, msgOk) {
+        const { data: u } = await supabaseClient.auth.getUser();
+        const agora = new Date().toISOString();
+        const { error } = await supabaseClient.from(TABELA).update({ ...campos, pedido_por: u?.user?.email ?? null, pedido_em: agora, atualizado_em: agora }).eq("dia", estado.dia);
+        if (error) { estado.aviso = { texto: "Não consegui enviar: " + (error.message || error), erro: true }; desenhar(); return; }
+        estado.aviso = { texto: msgOk };
+        await recarregar();
+    }
+    function escolhasParaEnviar() {
+        const itens = {};
+        for (const t of estado.reg.proposta.terceiras) for (const a of t.areas) for (const i of a.itens) {
+            if (i.ja || i.feito) continue;
+            const e = estado.escolhas.itens[i.id]; if (!e) continue;
+            itens[i.id] = { manter: e.manter !== false, ...(e.hora !== i.hora ? { hora: e.hora } : {}) };
+        }
+        return { itens, adicionadas: estado.escolhas.adicionadas };
+    }
+    async function comecar() {
+        let m = 0; const porT = estado.reg.proposta.terceiras.map(t => {
+            const n = t.areas.reduce((s, a) => s + a.itens.filter(i => !i.ja && !i.feito && estado.escolhas.itens[i.id]?.manter !== false).length, 0) + estado.escolhas.adicionadas.filter(x => x.terceira === t.nome).length;
+            m += n; return `${t.nome}: ${n} OS`; });
+        if (!confirm(`Começar o agendamento de ${estado.reg.proposta.alvoBR.slice(0, 5)}?\n\n${porT.join("\n")}\n\nO robô vai encaminhar para a terceira e agendar no IXC cada OS marcada como Manter.`)) return;
+        await gravarPedido({ status: "aprovada", escolhas: escolhasParaEnviar() }, `Pedido enviado: ${m} OS. O robô começa em até 1 minuto – esta tela atualiza sozinha.`);
+    }
+    async function recalcular() {
+        if (!confirm("Refazer a proposta com as vagas novas?\nAs escolhas feitas nesta tela (retiradas, horas, OS adicionadas) se perdem. Leva 1–3 minutos.")) return;
+        await gravarPedido({ status: "recalcular", capacidades: estado.caps, escolhas: null }, "Recalculando… a proposta nova aparece aqui em alguns minutos.");
+    }
+    function adicionar() {
+        const id = ($("paAddId")?.value || "").trim();
+        if (!/^\d{5,8}$/.test(id)) { estado.aviso = { texto: "Digite o número da OS.", erro: true }; return desenhar(); }
+        const P = estado.reg.proposta, t = P.terceiras[estado.aba];
+        if (P.terceiras.some(x => x.areas.some(a => a.itens.some(i => String(i.id) === id))) || estado.escolhas.adicionadas.some(n => String(n.id) === id)) { estado.aviso = { texto: `${id} já está na lista.`, erro: true }; return desenhar(); }
+        estado.escolhas.adicionadas.push({ id, terceira: t.nome, area: $("paAddArea").value, hora: +$("paAddHora").value });
+        estado.aviso = { texto: `${id} adicionada em ${$("paAddArea").value}.` }; desenhar();
+    }
+
+    async function recarregar() {
+        try { await carregarLista(); await carregarDia(); }
+        catch (e) { estado.aviso = { texto: "Não consegui ler o pré-agendamento (" + (e.message || e) + ").", erro: true }; }
+        desenhar();
+    }
+    // confere só status/atualizado_em a cada 15 s enquanto a aba está visível; muda → recarrega o dia
+    function vigiar() {
+        clearInterval(estado.timer);
+        estado.timer = setInterval(async () => {
+            const sec = $(SEC);
+            if (!sec || sec.offsetParent === null || document.hidden || !estado.dia) return;
+            const { data } = await supabaseClient.from(TABELA).select("status, atualizado_em").eq("dia", estado.dia).maybeSingle();
+            if (data && estado.reg && (data.atualizado_em !== estado.reg.atualizado_em || data.status !== estado.reg.status)) {
+                const antes = estado.reg.status; await recarregar();
+                if (antes !== "feita" && estado.reg?.status === "feita") estado.aviso = null, desenhar();
+            }
+        }, 15000);
+    }
+
+    function eventos(alvo) {
+        if (alvo.dataset.paLigado) return; alvo.dataset.paLigado = "1";
+        alvo.addEventListener("click", async e => {
+            const b = e.target.closest("button"); if (!b) return;
+            const d = b.dataset;
+            if (d.aba !== undefined) { estado.aba = +d.aba; return desenhar(); }
+            if (d.m) { estado.escolhas.itens[d.m] = { ...estado.escolhas.itens[d.m], manter: true }; return desenhar(); }
+            if (d.r) { estado.escolhas.itens[d.r] = { ...estado.escolhas.itens[d.r], manter: false }; return desenhar(); }
+            if (d.os) { estado.abertos.has(d.os) ? estado.abertos.delete(d.os) : estado.abertos.add(d.os); return desenhar(); }
+            if (d.desfaz) { estado.escolhas.adicionadas = estado.escolhas.adicionadas.filter(n => String(n.id) !== d.desfaz); return desenhar(); }
+            if (d.incluir) {
+                const [area, id] = d.incluir.split("|"), t = estado.reg.proposta.terceiras[estado.aba], f = t.areas.find(a => a.nome === area).fora.find(x => String(x.id) === id);
+                estado.escolhas.adicionadas.push({ id, terceira: t.nome, area, hora: 8, bairro: f.bairro, motivo: "estava fora: " + f.motivo });
+                estado.aviso = { texto: `${id} incluída em ${area} às 08h (o robô usa a filial da área).` }; return desenhar();
+            }
+            if (d.copiar) {
+                const R = estado.reg.resultado || {};
+                const txt = d.copiar === "c" ? [...(R.contato || []), ...((R.semData || []).length ? ["", "Sem nova data – combinar com o cliente:", ...R.semData] : [])].join("\n") : (R.grupos || [])[+d.copiar.slice(1)];
+                try { await navigator.clipboard.writeText(txt || ""); b.textContent = "Copiado ✓"; } catch { b.textContent = "Não deu"; }
+                return;
+            }
+            if (d.acao === "add") return adicionar();
+            if (d.acao === "comecar") return comecar();
+            if (d.acao === "recalcular") return recalcular();
+            if (d.acao === "atualizar") { estado.aviso = null; return recarregar(); }
+        });
+        alvo.addEventListener("change", e => {
+            const d = e.target.dataset;
+            if (d.h) { estado.escolhas.itens[d.h] = { ...estado.escolhas.itens[d.h], hora: +e.target.value }; }
+            if (d.cap !== undefined) { estado.caps[d.cap] = Math.max(0, +e.target.value || 0); desenhar(); }
+            if (e.target.matches("[data-dia]")) { estado.dia = e.target.value; estado.aba = 0; recarregar(); }
+        });
+    }
+
+    async function renderizarPreAgendamento() {
+        if (!$("estilo-pa")) { const s = document.createElement("style"); s.id = "estilo-pa"; s.textContent = CSS; document.head.appendChild(s); }
+        const alvo = $("agendaPreAgendamentoConteudo"); if (!alvo) return;
+        eventos(alvo);
+        if (!estado.reg) alvo.innerHTML = `<p class="pa-sub">Carregando…</p>`;
+        estado.aviso = null;
+        await recarregar();
+        vigiar();
+    }
+    window.renderizarPreAgendamento = renderizarPreAgendamento;
+})();
