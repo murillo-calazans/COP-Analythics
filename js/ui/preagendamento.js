@@ -14,7 +14,8 @@
     const STATUS = {
         revisao: ["Aguardando revisão", ""], aprovada: ["Pedido enviado – aguardando o robô", "vai"], na_fila: ["Na fila do robô", "vai"],
         executando: ["Robô agendando no IXC…", "vai"], feita: ["Gravado no IXC", "ok"], recalcular: ["Recalculando – aguardando o robô", "vai"],
-        recalculando: ["Robô recalculando a proposta…", "vai"], erro: ["Erro – ver com o COP", "erro"]
+        recalculando: ["Robô recalculando a proposta…", "vai"], erro: ["Erro – ver com o COP", "erro"],
+        gerar: ["Pedido enviado – aguardando o robô", "vai"], gerando: ["Robô montando a proposta…", "vai"]
     };
     const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), editando: new Set(), aviso: null, timer: null, carregando: false };
     const $ = id => document.getElementById(id);
@@ -22,6 +23,27 @@
     const hh = h => String(Math.floor(h)).padStart(2, "0") + "h" + (h % 1 ? "30" : "");
     const podeEditar = () => typeof podeEditarOperacao === "function" ? podeEditarOperacao() : (typeof ehAdmin === "function" && ehAdmin());
     const hojeISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    // 02/12: botão "Gerar proposta agora" — próximo dia útil (amanhã; domingo pula p/ segunda), igual ao robô (comum.js diaAlvo)
+    const proximoDiaISO = () => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + 1); if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const rotuloDia = iso => `${DIAS[new Date(iso + "T12:00").getDay()]} ${iso.slice(8)}/${iso.slice(5, 7)}`;
+    function htmlBotaoGerar() {
+        if (!podeEditar()) return "";
+        const alvo = proximoDiaISO(), l = estado.linhas.find(x => x.dia === alvo);
+        if (l && !["revisao", "erro", "gerar", "gerando"].includes(l.status)) return "";
+        if (estado.confirmar === "gerar") return `<span class="pa-sub">Refazer a proposta de ${rotuloDia(alvo)}? As escolhas feitas aqui se perdem.</span>
+            <button class="pa-btn" data-acao="gerar-ok">Sim, gerar de novo</button><button class="pa-btn" data-acao="nao">Não</button>`;
+        return `<button class="pa-btn" data-acao="gerar">${l ? "↻ Gerar de novo" : "⚡ Gerar proposta agora"} (${rotuloDia(alvo)})</button>`;
+    }
+    async function gerarProposta() {
+        estado.confirmar = null;
+        const alvo = proximoDiaISO();
+        const { error } = await supabaseClient.rpc("pedir_proposta", { p_dia: alvo });
+        if (error) { estado.aviso = { texto: "Não consegui pedir a proposta: " + (error.message || error), erro: true }; return desenhar(); }
+        estado.dia = alvo;
+        estado.aviso = { texto: `Pedido enviado. O robô monta a proposta de ${rotuloDia(alvo)} em alguns minutos — ela aparece aqui sozinha.` };
+        await recarregar();
+    }
     const chaveCap = (t, a) => `${t.nome}|${a.nome}`;
     const ehPos = i => !!(i.pos || /REPARO P[OÓ]S/i.test(i.assunto || ""));
 
@@ -121,9 +143,12 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         const { data, error } = await supabaseClient.from(TABELA).select("dia, status, atualizado_em").gte("dia", hojeISO()).order("dia");
         if (error) throw error;
         estado.linhas = data || [];
-        if (!estado.dia || !estado.linhas.some(l => l.dia === estado.dia)) {
+        // 02/12: proposta nova (dia seguinte) aparece sozinha assim que o robô publica, mesmo com a página aberta
+        const futuras = estado.linhas.filter(l => l.dia > hojeISO());
+        const novaChegou = futuras.length && estado.dia && estado.dia <= hojeISO();
+        if (!estado.dia || novaChegou || !estado.linhas.some(l => l.dia === estado.dia)) {
             const rev = estado.linhas.filter(l => l.status === "revisao");
-            estado.dia = (rev[rev.length - 1] || estado.linhas[estado.linhas.length - 1] || {}).dia || null;
+            estado.dia = (rev[rev.length - 1] || futuras[futuras.length - 1] || estado.linhas[estado.linhas.length - 1] || {}).dia || null;
         }
     }
     async function carregarDia() {
@@ -194,15 +219,29 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         let h = estado.aviso ? `<div class="pa-aviso ${estado.aviso.erro ? "erro" : ""}">${esc(estado.aviso.texto)}</div>` : "";
         const r = estado.reg;
         const seletor = estado.linhas.length > 1 ? `<select data-dia>${estado.linhas.map(l => `<option value="${l.dia}" ${l.dia === estado.dia ? "selected" : ""}>${DIAS[new Date(l.dia + "T12:00").getDay()]} ${l.dia.slice(8)}/${l.dia.slice(5, 7)}</option>`).join("")}</select>` : "";
+        const gerar = htmlBotaoGerar();
         if (!r) {
-            alvo.innerHTML = h + `<p class="pa-sub">Nenhuma proposta para hoje em diante. O robô monta a do dia seguinte às 16h30 (seg–sex).</p>`;
+            alvo.innerHTML = h + `<p class="pa-sub">Nenhuma proposta para hoje em diante. O robô monta a do dia seguinte às 16h30 (seg–sex).</p>${gerar ? `<div class="pa-topo">${gerar}</div>` : ""}`;
             return;
         }
-        const P = r.proposta, [stTxt, stCls] = STATUS[r.status] || [r.status, ""];
+        const P = r.proposta || {}, [stTxt, stCls] = STATUS[r.status] || [r.status, ""];
+        const hm = d => new Date(d).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+        // pedido "Gerar proposta agora" ainda sem proposta montada
+        if (!P.terceiras) {
+            alvo.innerHTML = h + `<div class="pa-topo">${seletor}<b>Programação de ${rotuloDia(r.dia)}</b>
+                <span class="pa-status ${stCls}" style="margin-left:auto">${esc(stTxt)}</span>
+                <button class="pa-btn" data-acao="atualizar" title="Recarregar">↻</button></div>
+                <div class="pa-aviso">⏳ O robô está montando a proposta${r.pedido_por ? ` (pedido por ${esc(r.pedido_por)}${r.pedido_em ? " às " + hm(r.pedido_em) : ""})` : ""}. Leva alguns minutos — ela aparece aqui sozinha.</div>
+                ${gerar && r.pedido_em && Date.now() - new Date(r.pedido_em) > 20 * 60000 ? `<div class="pa-topo"><span class="pa-sub">Demorou demais?</span>${gerar}</div>` : ""}`;
+            return;
+        }
         h += `<div class="pa-topo">${seletor}<b>Programação de ${DIAS[new Date(P.alvoISO + "T12:00").getDay()]} ${esc(P.alvoBR)}</b>
-            <span class="pa-sub">proposta das ${new Date(P.criadaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}${r.pedido_por ? ` · último pedido: ${esc(r.pedido_por)} ${r.pedido_em ? new Date(r.pedido_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : ""}` : ""}</span>
+            <span class="pa-sub">proposta das ${hm(P.criadaEm)}${r.pedido_por ? ` · último pedido: ${esc(r.pedido_por)} ${r.pedido_em ? hm(r.pedido_em) : ""}` : ""}</span>
             <span class="pa-status ${stCls}" style="margin-left:auto">${esc(stTxt)}</span>
+            ${gerar}
             <button class="pa-btn" data-acao="atualizar" title="Recarregar">↻</button></div>`;
+        if (estado.dia <= hojeISO() && !estado.linhas.some(l => l.dia > hojeISO()))
+            h += `<div class="pa-aviso">📅 Esta é a programação de <b>hoje</b> (já gravada). A do próximo dia útil ainda não saiu: o robô monta às <b>16h30</b> (seg–sex)${gerar ? " — ou clique em <b>⚡ Gerar proposta agora</b>" : ""}.</div>`;
         if (!podeEditar()) h += `<div class="pa-aviso">Só leitura – quem é admin/editor revisa e começa o agendamento.</div>`;
         // resultado (mensagens dos grupos e contato)
         if (r.status === "feita" && r.resultado) {
@@ -326,7 +365,11 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         estado.timer = setInterval(async () => {
             const sec = $(SEC);
             if (!sec || sec.offsetParent === null || document.hidden || !estado.dia) return;
-            const { data } = await supabaseClient.from(TABELA).select("status, atualizado_em").eq("dia", estado.dia).maybeSingle();
+            if (estado.dia <= hojeISO()) {   // olhando a de hoje: troca sozinha quando a do próximo dia útil sair (16h30)
+                const { data: nova } = await supabaseClient.from(TABELA).select("dia").gt("dia", hojeISO()).limit(1);
+                if (nova?.length) { await recarregar(); return; }
+            }
+            const { data } =await supabaseClient.from(TABELA).select("status, atualizado_em").eq("dia", estado.dia).maybeSingle();
             if (data && estado.reg && (data.atualizado_em !== estado.reg.atualizado_em || data.status !== estado.reg.status)) {
                 const antes = estado.reg.status; await recarregar();
                 if (antes !== "feita" && estado.reg?.status === "feita") estado.aviso = null, desenhar();
@@ -362,6 +405,12 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             if (d.acao === "comecar-ok") return editavel() && comecar();
             if (d.acao === "recalcular-ok") return editavel() && recalcular();
             if (d.acao === "atualizar") { estado.aviso = null; return recarregar(); }
+            if (d.acao === "gerar") {   // já tem proposta em revisão p/ o dia → confirma (perde as escolhas)
+                if (!podeEditar()) return;
+                if (estado.linhas.some(l => l.dia === proximoDiaISO() && l.status === "revisao")) { estado.confirmar = "gerar"; return desenhar(); }
+                return gerarProposta();
+            }
+            if (d.acao === "gerar-ok") return podeEditar() && gerarProposta();
         });
         alvo.addEventListener("change", e => {
             const d = e.target.dataset;
