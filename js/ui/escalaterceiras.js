@@ -41,6 +41,13 @@ html[data-tema="dark"] #secao-escala-terceiras .pt-aviso.erro{ background:#4a202
 .pt-sub{ color:var(--cor-texto-suave); font-size:12.5px; }
 .pt-total{ margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; }
 .pt-areas{ display:grid; gap:10px; }
+/* 02/12: visualização compacta — uma coluna por terceira, só cidade e capacidade (rotas/filial ficam na edição) */
+.pt-colunas{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; align-items:start; }
+.pt-mini .pt-card-topo{ margin-bottom:6px; }
+.pt-mini-lista{ list-style:none; margin:0; padding:0; }
+.pt-mini-lista li{ display:flex; justify-content:space-between; gap:10px; padding:6px 2px; border-top:1px solid var(--cor-borda); font-size:13.5px; }
+.pt-mini-lista b{ font-variant-numeric:tabular-nums; }
+@media (max-width:760px){ .pt-colunas{ grid-template-columns:1fr; } }
 .pt-area{ border:1px solid var(--cor-borda); border-radius:12px; padding:12px; background:var(--cor-fundo); }
 .pt-area-linha{ display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px; }
 .pt-area-nome{ font-weight:600; }
@@ -104,21 +111,15 @@ html[data-tema="dark"] #secao-escala-terceiras .pt-aviso.erro{ background:#4a202
           conta o que já está marcado com ela e completa com instalações (lendo o que o cliente pediu nas mensagens da OS).
           A proposta chega no WhatsApp do Murillo e <b>só é gravada no IXC depois do “OK”</b>. Para tirar alguma OS: “TIRAR 123 456”.
           ${estado.salvo ? `<br><span class="pt-sub">Última alteração: ${esc(quando)}${estado.por ? " · " + esc(estado.por) : ""}</span>` : `<br><span class="pt-sub">Ainda não salvo no banco — o robô está usando estes valores padrão.</span>`}</p>
-          ${cfg.terceiras.map(t => {
+          <div class="pt-colunas">${cfg.terceiras.map(t => {
               const total = (t.areas || []).reduce((s, a) => s + (Number(a.capacidade) || 0), 0);
-              return `<div class="pt-card">
-                <div class="pt-card-topo"><h3>${esc(t.nome)}</h3><span class="pt-sub">setor no IXC: ${esc(t.setor)}${t.ativo === false ? " · <b>pausada</b>" : ""}</span>
+              return `<div class="pt-card pt-mini">
+                <div class="pt-card-topo"><h3>${esc(t.nome)}</h3>${t.ativo === false ? `<span class="pt-sub"><b>pausada</b></span>` : ""}
                   <span class="pt-total">${total} OS/dia</span></div>
-                <div class="pt-areas">${(t.areas || []).map(a => `
-                  <div class="pt-area">
-                    <div class="pt-area-linha"><span class="pt-area-nome">${esc(a.nome)}</span>
-                      <span class="pt-sub">${esc((a.cidades || []).join(", "))} · filial ${esc(a.filialPadrao || "—")}</span>
-                      ${Number(a.equipes) ? `<span class="pt-sub" style="margin-left:auto">${Number(a.equipes)} equipe(s) · 1 rota cada</span>` : ""}
-                      <span class="pt-cap" style="${Number(a.equipes) ? "" : "margin-left:auto"}">${Number(a.capacidade) || 0}<small>OS/dia</small></span></div>
-                    ${(a.rotas || []).length ? `<ul class="pt-rotas">${a.rotas.map(r => `<li><b>${esc(r.nome)}:</b> ${esc((r.bairros || []).join(" · "))}</li>`).join("")}</ul>` : `<div class="pt-vazio">Sem rotas definidas — a mensagem sai por horário.</div>`}
-                  </div>`).join("")}</div>
+                <ul class="pt-mini-lista">${(t.areas || []).map(a => `
+                  <li><span>${esc(a.nome)}</span><b>${Number(a.capacidade) || 0}</b></li>`).join("")}</ul>
               </div>`;
-          }).join("")}
+          }).join("")}</div>
           ${podeEditar() ? `<div class="pt-acoes"><button type="button" class="pt-btn prim" data-pt="editar">✎ Editar capacidades e rotas</button></div>` : `<p class="pt-sub">Só administradores alteram.</p>`}`;
     }
 
