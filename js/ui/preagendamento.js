@@ -16,7 +16,7 @@
         executando: ["Robô agendando no IXC…", "vai"], feita: ["Gravado no IXC", "ok"], recalcular: ["Recalculando – aguardando o robô", "vai"],
         recalculando: ["Robô recalculando a proposta…", "vai"], erro: ["Erro – ver com o COP", "erro"]
     };
-    const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), aviso: null, timer: null, carregando: false };
+    const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), editando: new Set(), aviso: null, timer: null, carregando: false };
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const hh = h => String(Math.floor(h)).padStart(2, "0") + "h" + (h % 1 ? "30" : "");
@@ -75,6 +75,14 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
 #${SEC} .pa-chip.pos{ color:#dc2626; border-color:rgba(220,38,38,.35); font-weight:600; }
 #${SEC} .pa-chip.pediu{ color:#16a34a; border-color:rgba(22,163,74,.35); font-weight:600; }
 #${SEC} .pa-chip.nm{ color:#d97706; border-color:rgba(217,119,6,.35); font-weight:600; }
+#${SEC} .pa-ed-btn{ border:1px solid var(--cor-borda); background:var(--cor-fundo-card); border-radius:8px; padding:3px 7px; cursor:pointer; font-size:13px; margin-left:4px; }
+#${SEC} .pa-ed-btn.on{ border-color:var(--cor-primaria); background:#eff6ff; }
+#${SEC} .pa-ed{ grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:6px 0 2px; }
+#${SEC} .pa-ed input{ flex:1; min-width:220px; padding:6px 10px; border:1px solid var(--cor-borda); border-radius:8px; background:var(--cor-fundo); color:var(--cor-texto); font:inherit; font-size:13px; }
+#${SEC} .pa-ed select{ padding:6px 10px; border:1px solid var(--cor-borda); border-radius:8px; background:var(--cor-fundo); color:var(--cor-texto); font:inherit; font-size:13px; }
+#${SEC} .pa-chip.cop{ color:#0c1630; background:#fde68a; border-color:#F5B335; font-weight:600; }
+#${SEC} .pa-chip.troca{ color:#fff; background:#0891b2; border-color:#0891b2; font-weight:700; }
+#${SEC} .pa-linha.trocada{ background:rgba(8,145,178,.07); }
 #${SEC} .pa-chip.adi{ color:#fff; background:#7c3aed; border-color:#7c3aed; font-weight:700; }
 #${SEC} .pa-chip.atr{ color:#dc2626; border-color:rgba(220,38,38,.35); }
 #${SEC} .pa-chip.volta{ color:var(--cor-primaria); border-color:rgba(37,99,235,.35); font-weight:600; }
@@ -156,21 +164,29 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         if (res && res !== "ok" && !/retirada no site/.test(res) && !editavel()) return `<span class="pa-res erro">❌ ${esc(res)}</span>`;
         if (!editavel()) return `<span class="pa-res cinza">${e.manter ? "⏳ aguardando" : "— retirada"}</span>`;
         return `${res && res !== "ok" && e.manter ? `<span class="pa-res erro" style="grid-column:1/-1;justify-self:start">❌ última tentativa: ${esc(res)}</span>` : ""}
-            <span class="pa-tog"><button class="m ${e.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!e.manter ? "on" : ""}" data-r="${k}">Retirar</button></span>`;
+            <span class="pa-tog"><button class="m ${e.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!e.manter ? "on" : ""}" data-r="${k}">Retirar</button><button class="pa-ed-btn ${estado.editando.has(String(i.id)) || e.obs || e.para ? "on" : ""}" data-ed="${k}" title="Observação para a OS / agendar com outra terceira">📝</button></span>`;
     }
     function linha(i) {
         const e = estado.escolhas.itens[i.id], ret = !i.ja && !i.feito && e && !e.manter, k = esc(i.id);
         const hora = i.ja || i.feito || !editavel() ? `<span>${hh(e?.hora ?? i.hora)}</span>`
             : `<select data-h="${k}">${HORAS.map(x => `<option value="${x}" ${x === (e?.hora ?? i.hora) ? "selected" : ""}>${String(x).padStart(2, "0")}h</option>`).join("")}</select>`;
-        let h = `<div class="pa-linha ${i.ja ? "ja" : ""} ${ret ? "ret" : ""}">${hora}
+        const tAtual = (estado.reg.proposta.terceiras[estado.aba] || {}).nome;
+        const extra = (e?.obs ? `<span class="pa-chip cop" title="Vai na mensagem da OS no IXC e no grupo da terceira">📝 ${esc(e.obs)}</span>` : "")
+            + (e?.para && e.para !== tAtual ? `<span class="pa-chip troca">➡️ agendar com a ${esc(e.para)}</span>` : "");
+        let h = `<div class="pa-linha ${i.ja ? "ja" : ""} ${ret ? "ret" : ""} ${e?.para && e.para !== tAtual ? "trocada" : ""}">${hora}
             <button class="pa-os" data-os="${k}" title="ver mensagens">${k}</button>
             <span class="pa-bairro">${esc(i.bairro)}${i.rota ? ` <span class="pa-sub">${esc(i.rota)}</span>` : ""}</span>
             <span class="pa-cli" title="${esc(i.cliente)}">${esc(i.assunto || "")}${i.cliente ? " · " + esc(i.cliente) : ""}</span>
-            <span class="pa-chips">${chips(i)}</span>${ladoDireito(i, k)}`;
+            <span class="pa-chips">${extra}${chips(i)}</span>${ladoDireito(i, k)}`;
+        if (estado.editando.has(String(i.id)) && editavel() && !i.ja && !i.feito) {
+            const outras = estado.reg.proposta.terceiras.map(t => t.nome).filter(n => n !== tAtual);
+            h += `<div class="pa-ed"><input data-obs="${k}" maxlength="200" value="${esc(e?.obs || "")}" placeholder="Observação para a OS (vai na mensagem do agendamento no IXC)">
+                <select data-para="${k}" aria-label="Terceira"><option value="">Agendar com a ${esc(tAtual)}</option>${outras.map(n => `<option value="${esc(n)}" ${e?.para === n ? "selected" : ""}>➡️ Agendar com a ${esc(n)}</option>`).join("")}</select></div>`;
+        }
         if (estado.abertos.has(String(i.id))) h += `<div class="pa-msgs">${(i.msgs || []).length ? i.msgs.map(m => `<div><b>${esc(m.d)}</b>${esc(m.m)}</div>`).join("") : "Sem mensagens no retrato do robô."}</div>`;
         return h + `</div>`;
     }
-    const usadas = (t, a) => a.itens.filter(i => !ehPos(i) && (i.ja || i.feito || estado.escolhas.itens[i.id]?.manter !== false)).length
+    const usadas = (t, a) => a.itens.filter(i => !ehPos(i) && (i.ja || i.feito || (estado.escolhas.itens[i.id]?.manter !== false && !(estado.escolhas.itens[i.id]?.para && estado.escolhas.itens[i.id].para !== t.nome)))).length
         + estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome).length;
 
     function desenhar() {
@@ -224,6 +240,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
                 <span class="pa-vagas"><span class="pa-barra ${cls}"><i style="width:${pct}%"></i></span><span class="pa-uso">${u}/${cap}</span></span>
                 ${u > cap ? `<span class="pa-alerta-t">passou ${u - cap} da capacidade</span>` : u < cap ? `<span class="pa-sub">${cap - u} vaga(s) livre(s)</span>` : ""}</div>`;
             // 01/12: encaixe só instalação — o robô avisa quando não há instalação para preencher as vagas
+            if (a.rotasInfo) h += `<div class="pa-sub" style="padding:8px 16px 0">🗺️ ${esc(a.rotasInfo)}</div>`;
             if (a.avisoInst) h += `<div class="pa-aviso">⚠️ ${esc(a.avisoInst)}</div>`;
             const pos = a.itens.filter(ehPos), ja = a.itens.filter(i => i.ja && !ehPos(i)), nov = a.itens.filter(i => !i.ja && !ehPos(i));
             const add = estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome);
@@ -273,7 +290,8 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         for (const t of estado.reg.proposta.terceiras) for (const a of t.areas) for (const i of a.itens) {
             if (i.ja || i.feito) continue;
             const e = estado.escolhas.itens[i.id]; if (!e) continue;
-            itens[i.id] = { manter: e.manter !== false, ...(e.hora !== i.hora ? { hora: e.hora } : {}) };
+            itens[i.id] = { manter: e.manter !== false, ...(e.hora !== i.hora ? { hora: e.hora } : {}),
+                ...(e.obs ? { obs: e.obs.trim().slice(0, 200) } : {}), ...(e.para && e.para !== t.nome ? { para: e.para } : {}) };
         }
         return { itens, adicionadas: estado.escolhas.adicionadas };
     }
@@ -324,6 +342,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             if (d.aba !== undefined) { estado.aba = +d.aba; return desenhar(); }
             if (d.m) { estado.escolhas.itens[d.m] = { ...estado.escolhas.itens[d.m], manter: true }; return desenhar(); }
             if (d.r) { estado.escolhas.itens[d.r] = { ...estado.escolhas.itens[d.r], manter: false }; return desenhar(); }
+            if (d.ed) { estado.editando.has(d.ed) ? estado.editando.delete(d.ed) : estado.editando.add(d.ed); desenhar(); $(SEC).querySelector(`[data-obs="${d.ed}"]`)?.focus(); return; }
             if (d.os) { estado.abertos.has(d.os) ? estado.abertos.delete(d.os) : estado.abertos.add(d.os); return desenhar(); }
             if (d.desfaz) { estado.escolhas.adicionadas = estado.escolhas.adicionadas.filter(n => String(n.id) !== d.desfaz); return desenhar(); }
             if (d.incluir) {
@@ -347,6 +366,8 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         alvo.addEventListener("change", e => {
             const d = e.target.dataset;
             if (d.h) { estado.escolhas.itens[d.h] = { ...estado.escolhas.itens[d.h], hora: +e.target.value }; }
+            if (d.obs !== undefined) { estado.escolhas.itens[d.obs] = { ...estado.escolhas.itens[d.obs], obs: e.target.value.slice(0, 200) }; desenhar(); }
+            if (d.para !== undefined) { estado.escolhas.itens[d.para] = { ...estado.escolhas.itens[d.para], para: e.target.value || undefined }; desenhar(); }
             if (d.cap !== undefined) { estado.caps[d.cap] = Math.max(0, +e.target.value || 0); desenhar(); }
             if (e.target.matches("[data-dia]")) { estado.dia = e.target.value; estado.aba = 0; recarregar(); }
         });

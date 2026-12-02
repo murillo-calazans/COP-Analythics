@@ -113,7 +113,8 @@ html[data-tema="dark"] #secao-escala-terceiras .pt-aviso.erro{ background:#4a202
                   <div class="pt-area">
                     <div class="pt-area-linha"><span class="pt-area-nome">${esc(a.nome)}</span>
                       <span class="pt-sub">${esc((a.cidades || []).join(", "))} · filial ${esc(a.filialPadrao || "—")}</span>
-                      <span class="pt-cap" style="margin-left:auto">${Number(a.capacidade) || 0}<small>OS/dia</small></span></div>
+                      ${Number(a.equipes) ? `<span class="pt-sub" style="margin-left:auto">${Number(a.equipes)} equipe(s) · 1 rota cada</span>` : ""}
+                      <span class="pt-cap" style="${Number(a.equipes) ? "" : "margin-left:auto"}">${Number(a.capacidade) || 0}<small>OS/dia</small></span></div>
                     ${(a.rotas || []).length ? `<ul class="pt-rotas">${a.rotas.map(r => `<li><b>${esc(r.nome)}:</b> ${esc((r.bairros || []).join(" · "))}</li>`).join("")}</ul>` : `<div class="pt-vazio">Sem rotas definidas — a mensagem sai por horário.</div>`}
                   </div>`).join("")}</div>
               </div>`;
@@ -137,6 +138,7 @@ html[data-tema="dark"] #secao-escala-terceiras .pt-aviso.erro{ background:#4a202
                     <label>Área<input name="anome" value="${esc(a.nome)}" required></label>
                     <label>Cidades (separadas por vírgula)<input name="cidades" value="${esc((a.cidades || []).join(", "))}" required></label>
                     <label>OS/dia<input name="capacidade" type="number" min="0" max="200" value="${Number(a.capacidade) || 0}"></label>
+                    <label title="Com equipes: cada equipe fica numa rota só no dia (não mistura rotas). Vazio = sem essa regra">Equipes (1 rota cada)<input name="equipes" type="number" min="0" max="20" value="${Number(a.equipes) || ""}" placeholder="—"></label>
                     <label>Filial padrão no IXC<input name="filial" value="${esc(a.filialPadrao || "")}" placeholder="ex.: 6 - RIO BONITO"></label>
                   </div>
                   <label style="margin-top:8px">Rotas — uma por linha, “Nome: bairro, bairro, bairro” (bairros da mesma rota vão juntos)
@@ -167,6 +169,8 @@ html[data-tema="dark"] #secao-escala-terceiras .pt-aviso.erro{ background:#4a202
                 a.nome = el.querySelector("[name=anome]").value.trim();
                 a.cidades = el.querySelector("[name=cidades]").value.split(",").map(s => s.trim()).filter(Boolean);
                 a.capacidade = Math.max(0, Number(el.querySelector("[name=capacidade]").value) || 0);
+                const eq = Math.max(0, Number(el.querySelector("[name=equipes]")?.value) || 0);   // 01/12: 1 rota por equipe
+                if (eq) a.equipes = eq; else delete a.equipes;
                 a.filialPadrao = el.querySelector("[name=filial]").value.trim().toUpperCase();
                 a.rotas = textoParaRotas(el.querySelector("[name=rotas]").value);
             });
