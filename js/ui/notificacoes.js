@@ -39,6 +39,10 @@ html[data-tema="dark"] .notif-painel{ background: var(--cor-superficie, #0f172a)
     transition:width .45s cubic-bezier(.3,.8,.2,1),height .45s cubic-bezier(.3,.8,.2,1);
 }
 body.nao-autenticado .notif-canto{ display:none !important; }
+/* 02/12: a engrenagem cobria botões do fim da página (Salvar da Programação terceiras) — folga no fim de toda seção
+   e rodapés fixos (Pré-agendamento) com espaço à direita */
+body:not(.nao-autenticado) section.secao.ativa::after{ content:""; display:block; height:130px; }
+body:not(.nao-autenticado) .pa-rodape{ padding-right:130px !important; }
 .notif-canto:hover,.notif-canto.aberta,.notif-canto:focus-within{ --D:440px; }
 .nc-gw{ position:absolute; right:calc(var(--D)/-2); bottom:calc(var(--D)/-2); width:var(--D); height:var(--D); transition:all .45s cubic-bezier(.3,.8,.2,1); }
 .nc-gb{ display:block; width:100%; height:100%; filter:drop-shadow(0 10px 22px #0c163066); animation:nc-giro 35s linear infinite; }
