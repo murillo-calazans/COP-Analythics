@@ -14,8 +14,11 @@
     const SETORES_FORA = new Set(["tecnico infraestrutura amo", "recolhimento terceirizado"]);   // não são dos técnicos do COP
     const EM_CAMPO = new Set(["deslocamento", "execucao"]);
 
-    const est = { cfg: null, grupo: null, diaOffset: 0, tec: null, cache: null, editando: false, aviso: null, timer: null, aba: "agendadas", tl: null, tlTick: null };
-    const ATUALIZA_MS = 10 * 60000;    // 25/11 (usuário): OS e timeline de 10 em 10 min — o robô publica nesse ritmo
+    const est = { cfg: null, grupo: null, diaOffset: 0, tec: null, cache: null, editando: false, aviso: null, timer: null, tlTimer: null, aba: "agendadas", tl: null, tlTick: null };
+    const ATUALIZA_MS = 10 * 60000;    // OS em aberto (arquivo grande): de 10 em 10 min
+    // 02/12 (usuário: "tempo real"): o robô publica a timeline a cada 3 min; a página pergunta a cada 1 min.
+    // O worker responde 304 quando o arquivo não mudou (ETag) — nada é baixado — e só redesenha se veio versão nova.
+    const TL_MS = 60000;
     const $ = id => document.getElementById(id);
     const norm = t => String(t ?? "").normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
     const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -404,6 +407,7 @@
             if (typeof lerArquivoCop !== "function" || typeof tlMontar !== "function") throw new Error("a timeline não está disponível nesta página");
             const j = await lerArquivoCop("timeline-dados.json");
             if (!j || !Array.isArray(j.movs)) throw new Error("o robô ainda não publicou a timeline de hoje");
+            if (est.tl && est.tl.dados && j.geradoEm && j.geradoEm === est.tl.geradoEm) { est.tl = { ...est.tl, carregando: false, lidoEm: Date.now() }; return false; }
             const movs = [...j.movs].sort((a, b) => String(a.data).localeCompare(String(b.data)));
             const porOs = tlPorOs(movs);
             const ordensMap = new Map((j.ordens || []).map(o => [String(o.id), o]));
@@ -413,9 +417,11 @@
             dados.mov = movs; dados.ordens = ordensMap; dados.linhasOs = j.osHoje || [];
             dados.osHojePorId = new Map((j.osHoje || []).map(l => [String((l.dados || l)["ID OS"]), l.dados || l]));
             est.tl = { dados, geradoEm: j.geradoEm, lidoEm: Date.now() };
+            return true;
         } catch (e) {
             console.error("Acompanhamento COP / timeline:", e);
             est.tl = { ...(est.tl || {}), carregando: false, erro: e.message || String(e) };
+            return false;
         }
     }
     function linhasTimeline(g) {
@@ -868,12 +874,17 @@
         catch (e) { alvo.innerHTML = `<div class="acp-card acp-vazio">Não consegui ler os grupos: ${esc(e.message || e)}</div>`; return; }
         render();
         if (!est.cache || Date.now() - est.cache.lidoEm > 120000) await carregarOs(false);
-        // atualiza sozinho de 10 em 10 min enquanto a aba estiver aberta (OS + timeline)
-        clearInterval(est.timer);
+        // atualiza sozinho enquanto a aba estiver aberta: timeline a cada 1 min (só redesenha se mudou), OS de 10 em 10 min
+        clearInterval(est.timer); clearInterval(est.tlTimer);
+        const parar = () => { clearInterval(est.timer); clearInterval(est.tlTimer); clearInterval(est.tlTick); est.tlTick = null; };
+        est.tlTimer = setInterval(async () => {
+            if (!$("secao-acompanhamento-cop")?.classList.contains("ativa")) { parar(); return; }
+            if (est.editando || est.obsEditando || document.hidden || !(est.tl && est.tl.dados)) return;
+            if (await carregarTimeline()) render();
+        }, TL_MS);
         est.timer = setInterval(async () => {
-            if (!$("secao-acompanhamento-cop")?.classList.contains("ativa")) { clearInterval(est.timer); clearInterval(est.tlTick); est.tlTick = null; return; }
+            if (!$("secao-acompanhamento-cop")?.classList.contains("ativa")) { parar(); return; }
             if (est.editando || est.obsEditando) return;
-            if (est.tl && est.tl.dados) await carregarTimeline();
             await carregarObs();
             await carregarOs(true);
         }, ATUALIZA_MS);
@@ -1285,7 +1296,8 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     }
 
     async function opCarregar(forcar) {
-        await carregarTimeline();
+        const nova = await carregarTimeline();
+        if (forcar === "tl") { if (nova) opRender(); return; }
         opRender();
         if (est.diaOffset === 0 && est.obsDia !== isoDia(new Date())) { await carregarObs(); opRender(); }
         if (forcar || !est.cache || Date.now() - est.cache.lidoEm > 120000) { await carregarOs(!!forcar); opRender(); }
@@ -1298,11 +1310,15 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         catch (e) { alvo.innerHTML = `<div class="acp-card acp-vazio">Não consegui ler os grupos: ${esc(e.message || e)}</div>`; return; }
         if (est.tl && est.tl.dados && Date.now() - est.tl.lidoEm < 120000) opRender();
         else { if (!est.tl || !est.tl.dados) { est.tl = null; opRender(); } await opCarregar(false); }
-        clearInterval(op.timer);
-        op.timer = setInterval(async () => {
-            if (!$("secao-operacao-hoje")?.classList.contains("ativa")) { clearInterval(op.timer); return; }
-            await opCarregar(true);
-        }, ATUALIZA_MS);
+        clearInterval(op.timer); clearInterval(op.tlTimer);
+        let ultimaOs = Date.now();
+        // 02/12: timeline a cada 1 min (304 = nada baixado; só redesenha se mudou); OS em aberto de 10 em 10 min
+        op.tlTimer = setInterval(async () => {
+            if (!$("secao-operacao-hoje")?.classList.contains("ativa")) { clearInterval(op.timer); clearInterval(op.tlTimer); return; }
+            if (document.hidden) return;
+            if (Date.now() - ultimaOs >= ATUALIZA_MS) { ultimaOs = Date.now(); await opCarregar(true); }
+            else await opCarregar("tl");
+        }, TL_MS);
     }
     window.renderizarOperacaoHoje = renderizarOperacaoHoje;
 
