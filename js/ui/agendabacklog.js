@@ -6,7 +6,10 @@ let backlogGrupo = "";   // 25/11: filtro de assunto pelo grupo (js/config/assun
 const BACKLOG_DIAS_ANTIGA = 3;
 const BACKLOG_TETO = 600;
 
-function montarBacklog(linhas, hoje = ixcMeiaNoite()) {
+// 02/12/2026 (usuário): backlog = TUDO que não está finalizado, com o status de AGORA.
+// Antes a referência era 0h de hoje: OS abertas hoje ficavam fora e quem saiu em deslocamento/execução hoje
+// aparecia como "Agendada"; OS com diagnóstico preenchido (sem finalizar) também saíam.
+function montarBacklog(linhas, hoje = new Date()) {
     const rows = linhas.map(l => l.dados);
     const capturadoEm = linhas.reduce((max, l) => (l.capturado_em && (!max || l.capturado_em > max) ? l.capturado_em : max), null);
     if (!rows.length || typeof Motor === "undefined") return { total: 0, agendadas: 0, antigas: 0, itens: [], grupos: [], capturadoEm, eventosPorOs: {}, osInfo: {} };
@@ -23,7 +26,7 @@ function montarBacklog(linhas, hoje = ixcMeiaNoite()) {
         if (!osInfo[id]) osInfo[id] = { cliente: r.CLIENTE, assunto: r.ASSUNTO, bairro: r.BAIRRO, cidade: r.CIDADE };
     }
 
-    const { os } = Motor.montarOS(rows, hoje, Motor.PADRAO_PARAMS);
+    const { os } = Motor.montarOS(rows, hoje, { ...Motor.PADRAO_PARAMS, manterComDiagnostico: true });
     const itens = os
         .filter(o => o.campo && ixcNorm(o.status) !== "finalizada")
         .map(o => {

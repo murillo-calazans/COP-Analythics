@@ -281,7 +281,8 @@
       const ult = passado[passado.length - 1].r;
       if (norm(ult[c.status]) === 'finalizada') continue;
 
-      if (!evs.some(e => norm(e.r[c.status]) === 'finalizada') && evs.some(e => String(e.r[c.diagnostico] || '').trim())) { fechadasPorDiagnostico++; continue; }
+      // 02/12: o backlog (params.manterComDiagnostico) conta tudo que não está finalizado, mesmo com diagnóstico preenchido
+      if (!params.manterComDiagnostico && !evs.some(e => norm(e.r[c.status]) === 'finalizada') && evs.some(e => String(e.r[c.diagnostico] || '').trim())) { fechadasPorDiagnostico++; continue; }
       const f = evs[0].r;
       const abertura = parseDataBR(f[c.abertura]) || evs[0].data;
       const msgs = passado.map(e => ({ data: e.data, texto: e.r[c.mensagem], evento: +e.r[c.evento] }));

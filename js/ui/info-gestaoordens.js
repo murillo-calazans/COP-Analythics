@@ -1,12 +1,15 @@
+// 02/12: o painel guardava o retrato de quando a página abriu e não atualizava mais.
+// Agora reaproveita os dados só por 5 min; depois relê o arquivo do robô (R2) ao abrir/voltar para a aba.
+let igoModelo = null, igoModeloEm = 0;
+const IGO_VALIDADE_MS = 5 * 60 * 1000;
 async function igoBacklog() {
-    if (typeof agendaBacklogCache !== "undefined" && agendaBacklogCache?.itens) return agendaBacklogCache;
-    if (typeof buscarOsPendentesCacheado !== "function" || typeof montarBacklog !== "function") return null;
+    if (igoModelo && Date.now() - igoModeloEm < IGO_VALIDADE_MS) return igoModelo;
+    if (typeof buscarOsPendentesCacheado !== "function" || typeof montarBacklog !== "function") return igoModelo;
     const linhas = await buscarOsPendentesCacheado();
-
-    if (agendaBacklogCache?.itens) return agendaBacklogCache;
-    const modelo = montarBacklog(linhas);
-    if (!agendaBacklogCache) agendaBacklogCache = modelo;
-    return modelo;
+    igoModelo = montarBacklog(linhas);
+    igoModeloEm = Date.now();
+    if (typeof agendaBacklogCache !== "undefined") agendaBacklogCache = igoModelo;
+    return igoModelo;
 }
 
 function igoDiasAberta(abertura, hoje) {
