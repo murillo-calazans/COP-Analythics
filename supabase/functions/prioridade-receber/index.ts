@@ -11,6 +11,10 @@
 // - POST ?acao=retorno com x-integracao-chave = CHAVE_ENTRADA (chamado pelo
 //   pg_cron a cada minuto): devolve ao comercial (cop-retorno deles) cada pedido
 //   com retorno_pendente, até 10 tentativas.
+// - 02/12: CONVERSA DO PEDIDO. O webhook da tabela de mensagens deles (INSERT) chega
+//   aqui também (mesma chave): grava em pedidos_mensagens com origem 'comercial'.
+//   No ?acao=retorno, as mensagens do COP pendentes vão para o cop-mensagem deles
+//   (MENSAGEM_URL), até 10 tentativas.
 //
 // Deploy: Supabase -> Edge Functions -> New function (nome "prioridade-receber")
 // -> cole este arquivo -> DESLIGUE "Verify JWT" (o webhook do comercial não manda
@@ -19,6 +23,7 @@
 //   CHAVE_ENTRADA     chave comercial -> COP (32+ caracteres; a mesma vai no webhook deles e no cron)
 //   CHAVE_SAIDA       chave COP -> comercial (eles conferem no cop-retorno)
 //   RETORNO_URL       endereço do cop-retorno do comercial (vazio = retorno desligado)
+//   MENSAGEM_URL      endereço do cop-mensagem do comercial (vazio = mensagens do COP ficam guardadas até existir)
 //   SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem por padrão.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -26,6 +31,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const CHAVE_ENTRADA = (Deno.env.get("CHAVE_ENTRADA") ?? "").trim().replace(/^["']|["']$/g, "");   // tolera espaço/quebra de linha/aspas coladas no painel
 const CHAVE_SAIDA = (Deno.env.get("CHAVE_SAIDA") ?? "").trim().replace(/^["']|["']$/g, "");
 const RETORNO_URL = (Deno.env.get("RETORNO_URL") ?? "").trim();
+const MENSAGEM_URL = (Deno.env.get("MENSAGEM_URL") ?? "").trim();
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -87,9 +93,38 @@ function validar(r: Record<string, unknown>): { erro?: string; linha?: Record<st
     return { linha };
 }
 
+// 02/12: mensagem do vendedor na conversa do pedido
+async function receberMensagem(tipo: string, r: Record<string, unknown>) {
+    if (tipo !== "INSERT") return resp(200, { ok: true, ignorado: `evento ${tipo || "?"} de mensagem` });
+    // mensagem que nós mesmos mandamos e eles gravaram: não volta
+    const origem = SEM_ACENTO(String(r.origem ?? r.lado ?? r.autor_tipo ?? ""));
+    if (origem === "cop") return resp(200, { ok: true, ignorado: "mensagem do próprio COP" });
+    const pedido = String(r.pedido_id ?? r.id_pedido ?? r.pedido ?? "");
+    if (!UUID.test(String(r.id ?? ""))) return resp(400, { ok: false, erro: "id da mensagem precisa ser uuid" });
+    if (!UUID.test(pedido)) return resp(400, { ok: false, erro: "pedido_id precisa ser uuid" });
+    const texto = txt(r.texto ?? r.mensagem ?? r.conteudo, 1000);
+    if (!texto) return resp(400, { ok: false, erro: "texto é obrigatório" });
+    const { data: p } = await db.from("pedidos_prioridade").select("id").eq("id", pedido).maybeSingle();
+    if (!p) return resp(404, { ok: false, erro: "pedido não encontrado no COP" });
+    const { error } = await db.from("pedidos_mensagens").upsert({
+        id: String(r.id), pedido_id: pedido, origem: "comercial",
+        autor_nome: pega(r, "autor_nome", "vendedor_nome", "autor", "solicitante_nome"),
+        texto, criado_em: pega(r, "criado_em", "created_at") ?? new Date().toISOString(),
+    }, { onConflict: "id", ignoreDuplicates: true });
+    if (error) return resp(500, { ok: false, erro: error.message });
+    return resp(200, { ok: true, status: "mensagem recebida" });
+}
+
 async function receber(corpo: Record<string, unknown>) {
-    const tipo = String(corpo.type ?? "").toUpperCase();
-    const r = (corpo.record ?? {}) as Record<string, unknown>;
+    // 03/12: o comercial manda a mensagem do vendedor SOLTA (sem envelope de webhook):
+    // { id, pedido_id, origem: "comercial", autor_nome, texto, criado_em } — tratada como INSERT de mensagem.
+    // Antes isso caía no "ignorado" com 200 e a mensagem morria calada.
+    const solta = !corpo.record && (corpo.pedido_id || corpo.id_pedido) && (corpo.texto || corpo.mensagem);
+    const tipo = solta ? "INSERT" : String(corpo.type ?? "").toUpperCase();
+    const r = (solta ? corpo : (corpo.record ?? {})) as Record<string, unknown>;
+    // webhook da tabela de mensagens deles (nome da tabela com "mensag"), ou registro com pedido_id + texto
+    if (/mensag/i.test(String(corpo.table ?? "")) || ((r.pedido_id || r.id_pedido) && (r.texto || r.mensagem)))
+        return receberMensagem(tipo, r);
     if (tipo === "INSERT") {
         const { erro, linha } = validar(r);
         if (erro) return resp(400, { ok: false, erro });
@@ -105,11 +140,36 @@ async function receber(corpo: Record<string, unknown>) {
         if (error) return resp(500, { ok: false, erro: error.message });
         return resp(200, { ok: true, status: "cancelado" });
     }
-    return resp(200, { ok: true, ignorado: `evento ${tipo || "?"}` });
+    // 03/12 (pedido do comercial): só 2xx quando gravou de verdade — formato não reconhecido = erro, para eles reenviarem/verem
+    return resp(400, { ok: false, erro: `formato não reconhecido (evento ${tipo || "?"}): esperado pedido (record) ou mensagem { id, pedido_id, texto }` });
+}
+
+// 02/12: mensagens do COP para o cop-mensagem do comercial
+async function entregarMensagens() {
+    if (!MENSAGEM_URL || !CHAVE_SAIDA) return { enviadas: 0, falhas: 0, desligado: true };
+    const { data, error } = await db.from("pedidos_mensagens")
+        .select("id,pedido_id,autor_nome,texto,criado_em,envio_tentativas")
+        .eq("envio_pendente", true).lt("envio_tentativas", 10).order("criado_em").limit(50);
+    if (error) return { enviadas: 0, falhas: 0, erro: error.message };
+    let ok = 0, falhas = 0;
+    for (const m of data ?? []) {
+        const corpo = { id: m.id, pedido_id: m.pedido_id, origem: "cop", autor_nome: m.autor_nome, texto: m.texto, criado_em: m.criado_em };
+        let erro: string | null = null;
+        try {
+            const r = await fetch(MENSAGEM_URL, { method: "POST", headers: { "Content-Type": "application/json", "x-integracao-chave": CHAVE_SAIDA }, body: JSON.stringify(corpo) });
+            if (!r.ok) erro = `HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`;
+        } catch (e) { erro = String(e).slice(0, 200); }
+        await db.from("pedidos_mensagens").update(erro
+            ? { envio_tentativas: m.envio_tentativas + 1, envio_erro: erro }
+            : { envio_pendente: false, envio_erro: null, enviada_em: new Date().toISOString() }).eq("id", m.id);
+        erro ? falhas++ : ok++;
+    }
+    return { enviadas: ok, falhas };
 }
 
 async function devolver() {
-    if (!RETORNO_URL || !CHAVE_SAIDA) return resp(200, { ok: true, retorno: "desligado (RETORNO_URL/CHAVE_SAIDA vazios)" });
+    const msgs = await entregarMensagens();
+    if (!RETORNO_URL || !CHAVE_SAIDA) return resp(200, { ok: true, retorno: "desligado (RETORNO_URL/CHAVE_SAIDA vazios)", mensagens: msgs });
     const { data, error } = await db.from("pedidos_prioridade")
         .select("id,status,data_agendada,periodo,motivo_recusa,os_ixc,respondido_por,respondido_em,retorno_tentativas")
         .eq("retorno_pendente", true).lt("retorno_tentativas", 10).limit(50);
@@ -130,7 +190,7 @@ async function devolver() {
             : { retorno_pendente: false, retorno_erro: null }).eq("id", p.id);
         erro ? falhas++ : ok++;
     }
-    return resp(200, { ok: true, enviados: ok, falhas });
+    return resp(200, { ok: true, enviados: ok, falhas, mensagens: msgs });
 }
 
 Deno.serve(async (req) => {

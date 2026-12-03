@@ -3,7 +3,10 @@
 // "em andamento" ou "concluída" (com retorno). Banco: tabela tarefas + funções tarefa_mudar_status
 // e tarefas_pessoas (database/tarefas.sql). O selo na aba mostra quantas tarefas abertas a pessoa tem.
 (function () {
-    const T = { aba: null, lista: null, pessoas: null, erro: null, carregando: false, filtroResp: "", filtroStatus: "abertas", busca: "", periodo: "hoje", dia: "", exp: new Set(), form: false, retornoAberto: null, timer: null };
+    const T = { aba: null, lista: null, pessoas: null, erro: null, carregando: false, filtroResp: "", filtroStatus: "abertas", busca: "", periodo: "hoje", dia: "", exp: new Set(), form: false, retornoAberto: null, timer: null,
+        msgs: new Map(), rasc: {}, naoLidas: new Set(), chatFoco: null, chatErro: null, chatTimer: null };
+    // 02/12: conversa do pedido com o comercial (tabela pedidos_mensagens, database/pedidos_mensagens.sql)
+    const CHAT_MAX = 1000;
     const esc = s => (typeof escaparHtml === "function" ? escaparHtml(s) : String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
     const $ = id => document.getElementById(id);
     // 30/11: designar/cancelar/excluir = só admin + quem o admin marcar (tabela tarefas_gestores, função tarefas_eh_gestor).
@@ -134,6 +137,20 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
 .tf-hora{font-size:.74rem;color:var(--cor-texto-suave);white-space:nowrap;flex:none}
 .tf-hora.atras{color:#dc2626;font-weight:700}
 .tf-corpo{margin-top:8px;padding-top:8px;border-top:1px dashed var(--cor-borda)}
+.tf-chat{margin-top:9px;border:1px solid var(--cor-borda);border-radius:12px;overflow:hidden}
+.tf-chat-cab{font-size:.75rem;color:var(--cor-texto-suave);padding:6px 10px;background:var(--cor-fundo-elevado,var(--cor-fundo));border-bottom:1px solid var(--cor-borda)}
+.tf-chat-msgs{display:flex;flex-direction:column;gap:6px;padding:9px 10px;max-height:300px;overflow-y:auto;background:var(--cor-fundo-elevado,var(--cor-fundo))}
+.tf-chat-vazio{font-size:.78rem;color:var(--cor-texto-suave);text-align:center;padding:4px 0}
+.tf-msg{max-width:85%;padding:6px 10px;border-radius:12px;font-size:.84rem;white-space:pre-wrap;word-wrap:break-word}
+.tf-msg .q{font-size:.68rem;font-weight:700;opacity:.85;margin-bottom:1px}
+.tf-msg .h{font-size:.66rem;opacity:.7;text-align:right;margin-top:2px}
+.tf-msg.cop{align-self:flex-end;background:var(--cor-primaria);color:#fff;border-bottom-right-radius:4px}
+.tf-msg.com{align-self:flex-start;background:var(--cor-fundo-card);border:1px solid var(--cor-borda);border-bottom-left-radius:4px}
+.tf-msg.nova{box-shadow:0 0 0 2px #F5B335}
+.tf-chat-env{display:flex;gap:6px;padding:8px;border-top:1px solid var(--cor-borda);background:var(--cor-fundo-card)}
+.tf-chat-env textarea{flex:1;resize:none;min-height:38px;max-height:120px;padding:7px 10px;border:1px solid var(--cor-borda);border-radius:9px;background:var(--cor-fundo);color:var(--cor-texto);font:inherit;font-size:.84rem}
+.tf-chat-nota{font-size:.75rem;color:var(--cor-texto-suave);padding:7px 10px;border-top:1px solid var(--cor-borda);background:var(--cor-fundo-card)}
+.tf-pill.msg{background:#F5B335;color:#0c1630}
 .tf-recolher{background:none;border:0;color:var(--cor-texto-suave);font:inherit;font-size:.78rem;cursor:pointer;padding:4px 0 0;text-decoration:underline}
 .tf-exp-t{cursor:pointer}
 @media (max-width:640px){.tf-form{grid-template-columns:1fr}}
@@ -156,6 +173,9 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             if (error) throw error;
             T.lista = data || [];
             T.abertas = T.lista.filter(aberta);
+            await carregarNaoLidas();
+            const abertosCom = T.lista.filter(t => T.exp.has(t.id) && t.pedido_id).map(t => t.pedido_id);
+            if (abertosCom.length) await carregarMsgs(abertosCom);
             if (gestor() && !T.pessoas) {
                 const r = await supabaseClient.rpc("tarefas_pessoas");
                 if (r.error) throw r.error;
@@ -182,6 +202,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
                 .select("id,titulo,status,prazo,prioridade,responsavel_id,criado_por_nome,origem")
                 .in("status", ["pendente", "andamento"]).limit(500);
             if (!error) T.abertas = data || [];
+            await carregarNaoLidas();
         } finally {
             atualizarSelo();
             document.dispatchEvent(new CustomEvent("tarefas-atualizadas"));
@@ -191,6 +212,83 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
     window.tarefasMinhasAbertas = () => (T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t))
         .sort((a, b) => (atrasada(b) - atrasada(a)) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
     window.tarefaAtrasada = atrasada;
+
+    // ---------- conversa do pedido (02/12) ----------
+    const semTabelaMsg = e => /pedidos_mensagens|pedido_mensagem/.test(String(e && (e.message || e.details || e.hint) || "")) && /exist|find|schema/i.test(String(e && e.message || ""));
+    async function carregarNaoLidas() {
+        if (!(T.abertas || []).some(ehCom) && !(T.lista || []).some(ehCom)) { T.naoLidas = new Set(); return; }
+        const { data, error } = await supabaseClient.from("pedidos_mensagens").select("pedido_id")
+            .eq("origem", "comercial").is("lida_em", null).limit(300);
+        if (error) { if (semTabelaMsg(error)) T.chatErro = "sem-tabela"; return; }
+        T.naoLidas = new Set((data || []).map(x => x.pedido_id));
+    }
+    async function carregarMsgs(pedidos) {
+        const ids = [...new Set(pedidos.filter(Boolean))];
+        if (!ids.length) return false;
+        const { data, error } = await supabaseClient.from("pedidos_mensagens")
+            .select("id,pedido_id,origem,autor_nome,texto,criado_em,lida_em,envio_pendente,envio_erro")
+            .in("pedido_id", ids).order("criado_em").limit(500);
+        if (error) { T.chatErro = semTabelaMsg(error) ? "sem-tabela" : (error.message || String(error)); return false; }
+        T.chatErro = null;
+        let mudou = false;
+        for (const id of ids) {
+            const novas = (data || []).filter(m => m.pedido_id === id);
+            const velhas = T.msgs.get(id) || [];
+            if (novas.length !== velhas.length || novas.some((m, i) => m.id !== velhas[i].id || m.envio_pendente !== velhas[i].envio_pendente)) mudou = true;
+            T.msgs.set(id, novas);
+        }
+        return mudou;
+    }
+    const podeConversar = t => !semDono(t) && (t.responsavel_id === eu() || gestor());
+    async function marcarLidas(t) {
+        if (!t.pedido_id || !podeConversar(t) || !T.naoLidas.has(t.pedido_id)) return;
+        const { error } = await supabaseClient.rpc("pedido_mensagens_lidas", { p_tarefa: t.id });
+        if (!error) { T.naoLidas.delete(t.pedido_id); atualizarSelo(); document.dispatchEvent(new CustomEvent("tarefas-atualizadas")); }
+    }
+    window.tarefasMensagensNovas = () => T.naoLidas.size;
+    function htmlChat(t) {
+        if (!ehCom(t) || !t.pedido_id) return "";
+        if (T.chatErro === "sem-tabela") return "";
+        const lista = T.msgs.get(t.pedido_id);
+        const hora = ts => new Date(ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        const msgs = !lista ? `<div class="tf-chat-vazio">Carregando a conversa…</div>`
+            : !lista.length ? `<div class="tf-chat-vazio">Nenhuma mensagem ainda. O pedido continua aberto enquanto vocês conversam.</div>`
+            : lista.map(m => `<div class="tf-msg ${m.origem === "cop" ? "cop" : "com"} ${m.origem === "comercial" && !m.lida_em ? "nova" : ""}">
+                <div class="q">${esc(m.autor_nome || (m.origem === "cop" ? "COP" : "Comercial"))}${m.origem === "comercial" ? " · Comercial" : ""}</div>${esc(m.texto)}
+                <div class="h">${hora(m.criado_em)}${m.origem === "cop" ? (m.envio_pendente ? (m.envio_erro ? " · ⚠ ainda não entregue" : " · enviando…") : " · ✓✓ entregue") : ""}</div></div>`).join("");
+        let rodape;
+        if (!aberta(t)) rodape = `<div class="tf-chat-nota">Pedido respondido — conversa encerrada.</div>`;
+        else if (semDono(t)) rodape = `<div class="tf-chat-nota">Assuma o pedido para conversar com o vendedor.</div>`;
+        else if (!podeConversar(t)) rodape = `<div class="tf-chat-nota">Só ${esc(t.responsavel_nome || "o responsável")} (ou quem designa) conversa com o vendedor.</div>`;
+        else rodape = `<div class="tf-chat-env"><textarea data-tf-chat-in="${t.id}" maxlength="${CHAT_MAX}" rows="1" placeholder="Escreva para o vendedor… (Enter envia, Shift+Enter quebra linha)">${esc(T.rasc[t.id] || "")}</textarea>
+              <button type="button" class="tf-btn peq prim" data-tf-chat-env="${t.id}">Enviar</button></div>`;
+        return `<div class="tf-chat"><div class="tf-chat-cab">💬 Conversa com o comercial${t.dados && t.dados.solicitante ? ` · ${esc(t.dados.solicitante)}` : ""}</div>
+            <div class="tf-chat-msgs" data-tf-chat-msgs="${t.id}">${msgs}</div>${rodape}</div>`;
+    }
+    async function enviarMsg(id, alvo) {
+        const t = (T.lista || []).find(x => x.id === id); if (!t) return;
+        const texto = String(T.rasc[id] || "").trim();
+        if (!texto) return;
+        const b = alvo.querySelector(`[data-tf-chat-env="${id}"]`); if (b) b.disabled = true;
+        const { data, error } = await supabaseClient.rpc("pedido_mensagem_enviar", { p_tarefa: id, p_texto: texto.slice(0, CHAT_MAX) });
+        if (error) { T.erro = "Mensagem não enviada: " + error.message; render(); return; }
+        T.rasc[id] = "";
+        T.msgs.set(t.pedido_id, [...(T.msgs.get(t.pedido_id) || []), data]);
+        T.chatFoco = id; render();
+    }
+    // com algum pedido do comercial aberto na tela: confere a conversa a cada 20 s (poucas linhas)
+    function chatLoop() {
+        clearInterval(T.chatTimer);
+        T.chatTimer = setInterval(async () => {
+            if (!$("secao-tarefas")?.classList.contains("ativa") || document.hidden) return;
+            const abertos = (T.lista || []).filter(t => T.exp.has(t.id) && t.pedido_id);
+            const antes = T.naoLidas.size;
+            await carregarNaoLidas();
+            const mudou = abertos.length ? await carregarMsgs(abertos.map(t => t.pedido_id)) : false;
+            for (const t of abertos) await marcarLidas(t);
+            if (mudou || antes !== T.naoLidas.size) { T.chatFoco = T.chatFoco || (document.activeElement && document.activeElement.dataset && Number(document.activeElement.dataset.tfChatIn)) || null; render(); }
+        }, 20000);
+    }
 
     function atualizarSelo() {
         const n = (T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t)).length;
@@ -230,6 +328,12 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
           ${T.form && gestor() ? htmlForm() : ""}
           ${T.aba === "equipe" && gestor() ? htmlEquipe() : T.aba === "auditoria" && gestor() ? htmlAuditoria() : htmlMinhas()}`;
         ligar(alvo);
+        alvo.querySelectorAll("[data-tf-chat-msgs]").forEach(el => { el.scrollTop = el.scrollHeight; });
+        if (T.chatFoco) {
+            const i = alvo.querySelector(`[data-tf-chat-in="${T.chatFoco}"]`);
+            if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+            T.chatFoco = null;
+        }
     }
 
     function htmlItem(t, comResp) {
@@ -269,6 +373,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
               <span class="tf-seta">${exp ? "▾" : "▸"}</span>
               ${t.cidade ? `<span class="tf-cidade mini">${esc(t.cidade)}</span>` : ""}
               <b class="tf-nome">${esc(nome)}</b>
+              ${t.pedido_id && T.naoLidas.has(t.pedido_id) ? `<span class="tf-pill msg" title="Mensagem nova do comercial">💬 nova</span>` : ""}
               ${tipo ? `<span class="tf-pill com">${tipo}</span>` : t.prioridade === "alta" && aberta(t) ? `<span class="tf-pill alta">alta</span>` : ""}
               <span class="tf-hora ${atrasada(t) ? "atras" : ""}">${resumo}</span>
             </div>`;
@@ -286,6 +391,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
               ${t.concluido_em ? `<span>concluída ${quando(t.concluido_em)}</span>` : t.iniciado_em ? `<span>iniciada ${quando(t.iniciado_em)}</span>` : ""}
             </div>
             ${t.retorno && !obsModo ? `<div class="tf-ret">📝 ${esc(t.retorno)}</div>` : ""}
+            ${htmlChat(t)}
             ${caixa || (acoes ? `<div class="tf-acoes">${acoes}</div>` : "")}
             ${caixa ? "" : `<button type="button" class="tf-recolher" data-tf-exp="${t.id}">▴ Recolher</button>`}
           </div></div>`;
@@ -515,7 +621,17 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             await carregar(); render();
         });
         on("[data-tf-pool-cidade]", "change", e => { T.poolCidade = e.target.value; render(); });
-        const alternar = id => { if (T.exp.has(id)) { T.exp.delete(id); if (T.retornoAberto === id) T.retornoAberto = null; } else T.exp.add(id); render(); };
+        const alternar = async id => {
+            if (T.exp.has(id)) { T.exp.delete(id); if (T.retornoAberto === id) T.retornoAberto = null; render(); return; }
+            T.exp.add(id); render();
+            const t = (T.lista || []).find(x => x.id === id);
+            if (t && t.pedido_id) { await carregarMsgs([t.pedido_id]); render(); await marcarLidas(t); render(); }
+        };
+        on("[data-tf-chat-in]", "input", e => { T.rasc[e.target.dataset.tfChatIn] = e.target.value; });
+        on("[data-tf-chat-in]", "keydown", e => {
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviarMsg(Number(e.target.dataset.tfChatIn), alvo); }
+        });
+        on("[data-tf-chat-env]", "click", e => enviarMsg(Number(e.currentTarget.dataset.tfChatEnv), alvo));
         on("[data-tf-exp]", "click", e => alternar(Number(e.currentTarget.dataset.tfExp)));
         on("[data-tf-exp]", "keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(Number(e.currentTarget.dataset.tfExp)); } });
         on("[data-tf-periodo]", "change", async e => { T.periodo = e.target.value; if (T.periodo === "dia" && !T.dia) T.dia = menosDias(1); render(); await carregar(); render(); });
@@ -585,10 +701,11 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         render();
         await carregar();
         render();
+        chatLoop();
         clearInterval(T.timer);
         T.timer = setInterval(async () => {
-            if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); return; }
-            if (T.retornoAberto || T.form) return;      // não atrapalha quem está digitando
+            if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); clearInterval(T.chatTimer); return; }
+            if (T.retornoAberto || T.form || document.activeElement?.dataset?.tfChatIn) return;      // não atrapalha quem está digitando
             await carregar(); render();
         }, 300000);   // 5 min (economia de egress)
     }
