@@ -17,7 +17,7 @@
 
     const estado = {
         config: null, configEm: null, configPor: null,
-        semana: 0, diaSel: null, abertas: new Set(), configurando: false, filtroCfg: ""
+        semana: 0, diaSel: null, abertas: new Set(), configurando: false, filtroCfg: "", tipo: ""   // tipo: "" | "inst" | "man" (03/12: clique nos cartões)
     };
 
     const $ = id => document.getElementById(id);
@@ -62,6 +62,10 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
 .cap-detalhe li span:last-child{ font-weight:600; font-variant-numeric:tabular-nums; }
 .cap-tag{ display:inline-block; padding:0 7px; border-radius:999px; font-size:10.5px; margin-left:5px; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); color:var(--cor-texto-suave); }
 .cap-tag.ajuste{ border-color:var(--cor-primaria); color:var(--cor-primaria); }
+.cap-kpi-btn{ font:inherit; color:inherit; text-align:left; cursor:pointer; border:1px solid transparent; background:none; border-radius:12px; }
+.cap-kpi-btn:hover{ border-color:var(--cor-borda); }
+.cap-kpi-btn.on{ border-color:var(--cor-primaria); box-shadow:inset 0 0 0 1px var(--cor-primaria); }
+.cap-filtro-tipo{ color:var(--cor-primaria); }
 .cap-nota{ color:var(--cor-texto-suave); font-size:12.5px; margin:10px 2px 0; line-height:1.5; }
 /* configuração */
 .cap-cfg{ background:var(--cor-fundo-card); border:1px solid var(--cor-borda); border-radius:14px; padding:16px; margin-bottom:14px; }
@@ -231,16 +235,20 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         const sel = porDia.find(p => p.iso === estado.diaSel) || porDia[0];
 
         const soma = (lista, f = () => true) => lista.filter(f).reduce((s, e) => s + e.os, 0);
-        const instDe = (p, c) => (c === undefined ? [...p.inst.values()].reduce((a, b) => a + b, 0) : p.inst.get(c) || 0);
-        const manDe = (p, c) => soma(p.equipes, e => c === undefined || e.cidade === c);
-        const cidades = [...new Set(porDia.flatMap(p => [...p.equipes.map(e => e.cidade), ...p.inst.keys()]))]
+        const instTot = (p, c) => (c === undefined ? [...p.inst.values()].reduce((a, b) => a + b, 0) : p.inst.get(c) || 0);
+        const manTot = (p, c) => soma(p.equipes, e => c === undefined || e.cidade === c);
+        // com um tipo escolhido no cartão, a tabela mostra só ele
+        const tp = estado.tipo;
+        const instDe = (p, c) => (tp === "man" ? 0 : instTot(p, c));
+        const manDe = (p, c) => (tp === "inst" ? 0 : manTot(p, c));
+        const cidades = [...new Set(porDia.flatMap(p => [...(tp === "inst" ? [] : p.equipes.map(e => e.cidade)), ...(tp === "man" ? [] : p.inst.keys())]))]
             .sort((a, b) => (instDe(sel, b) + manDe(sel, b)) - (instDe(sel, a) + manDe(sel, a)) || cmp(a, b));
 
         const kpis = [
-            { rot: "Capacidade do dia", val: instDe(sel) + manDe(sel), suf: "OS" },
-            { rot: "Instalação (informada)", val: instDe(sel), suf: "OS" },
-            { rot: "Manutenção (escala)", val: manDe(sel), suf: "OS" },
-            { rot: "Equipes de manutenção", val: sel.equipes.length, suf: "" }
+            { rot: "Capacidade do dia", val: instTot(sel) + manTot(sel), suf: "OS", tipo: "" },
+            { rot: "Instalação (informada)", val: instTot(sel), suf: "OS", tipo: "inst" },
+            { rot: "Manutenção (escala)", val: manTot(sel), suf: "OS", tipo: "man" },
+            { rot: "Equipes de manutenção", val: sel.equipes.length, suf: "", tipo: "man" }
         ];
         const tituloDia = sel.data.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
 
@@ -252,7 +260,7 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
 
         const linhas = cidades.map(c => {
             const aberta = estado.abertas.has(c);
-            const detalhe = aberta ? detalheCidade(sel.equipes.filter(e => e.cidade === c), sel, instDe(sel, c)) : "";
+            const detalhe = aberta ? detalheCidade(tp === "inst" ? [] : sel.equipes.filter(e => e.cidade === c), sel, instDe(sel, c), tp) : "";
             return `<tr>
                 <td><button type="button" class="cap-cidade-btn${aberta ? " aberta" : ""}" data-cidade="${esc(c)}">${esc(c)}</button></td>
                 ${porDia.map(p => celula(p, c)).join("")}
@@ -263,10 +271,10 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         alvo.innerHTML = `
             ${sel.feriado ? `<div class="aviso-modulo">🎉 ${esc(tituloDia)}: feriado (${esc(sel.feriado)})</div>` : ""}
             <div class="escala-kpis" role="group" aria-label="Capacidade do dia selecionado">
-                ${kpis.map(k => `<div class="escala-kpi"><span><span class="escala-kpi-rotulo">${k.rot}</span>
-                    <span class="escala-kpi-valor">${k.val}${k.suf ? ` <small style="font-size:13px;font-weight:500">${k.suf}</small>` : ""}</span></span></div>`).join("")}
+                ${kpis.map((k, i) => `<button type="button" class="escala-kpi cap-kpi-btn${(i < 3 && tp === k.tipo) ? " on" : ""}" data-tipo="${k.tipo}" title="${k.tipo === "inst" ? "Mostrar só a instalação na tabela" : k.tipo === "man" ? "Mostrar só a manutenção na tabela" : "Mostrar instalação + manutenção"}"><span><span class="escala-kpi-rotulo">${k.rot}</span>
+                    <span class="escala-kpi-valor">${k.val}${k.suf ? ` <small style="font-size:13px;font-weight:500">${k.suf}</small>` : ""}</span></span></button>`).join("")}
             </div>
-            <p class="cap-nota">Dia selecionado: <strong>${esc(tituloDia.charAt(0).toUpperCase() + tituloDia.slice(1))}</strong>. Clique num dia da tabela para trocar e numa cidade para ver as equipes.</p>
+            <p class="cap-nota">${tp ? `<strong class="cap-filtro-tipo">Mostrando só ${tp === "inst" ? "a instalação" : "a manutenção"}</strong> <button type="button" class="cap-btn" data-tipo="" style="padding:2px 10px">× ver tudo</button> · ` : ""}Dia selecionado: <strong>${esc(tituloDia.charAt(0).toUpperCase() + tituloDia.slice(1))}</strong>. Clique num dia da tabela para trocar, numa cidade para ver as equipes e em Instalação/Manutenção (acima) para ver só um tipo.</p>
             <div class="cap-tabela-wrap">
                 <table class="cap-tabela">
                     <thead><tr>
@@ -291,6 +299,9 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
                 ${estado.config.salvo ? `Configuração salva${estado.configEm ? " em " + new Date(estado.configEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}${estado.configPor ? " por " + esc(estado.configPor) : ""}.` : "<strong>Valores iniciais de exemplo — ajuste em ⚙ Configurar.</strong>"}</p>`;
 
         alvo.querySelectorAll("[data-dia]").forEach(b => b.addEventListener("click", () => { estado.diaSel = b.dataset.dia; desenhar(); }));
+        alvo.querySelectorAll("[data-tipo]").forEach(b => b.addEventListener("click", () => {
+            const t = b.dataset.tipo; estado.tipo = !t || estado.tipo === t ? "" : t; desenhar();
+        }));
         alvo.querySelectorAll("[data-cidade]").forEach(b => b.addEventListener("click", () => {
             const c = b.dataset.cidade;
             if (estado.abertas.has(c)) estado.abertas.delete(c); else estado.abertas.add(c);
@@ -298,9 +309,9 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         }));
     }
 
-    function detalheCidade(equipes, sel, inst = 0) {
+    function detalheCidade(equipes, sel, inst = 0, tp = "") {
         const linhaInst = inst ? `<li><span>Instalação<span class="cap-tag">informada</span></span><span>${inst} OS</span></li>` : "";
-        if (!equipes.length) return `<tr class="cap-detalhe"><td colspan="9">${linhaInst ? `<ul>${linhaInst}</ul>` : ""}Nenhuma equipe de manutenção nesta cidade em ${esc(sel.data.toLocaleDateString("pt-BR"))}.</td></tr>`;
+        if (!equipes.length) return `<tr class="cap-detalhe"><td colspan="9">${linhaInst ? `<ul>${linhaInst}</ul>` : ""}${tp === "inst" ? "" : `Nenhuma equipe de manutenção nesta cidade em ${esc(sel.data.toLocaleDateString("pt-BR"))}.`}</td></tr>`;
         const ordem = { manutencao: 0, instalador: 1 };
         const itens = [...equipes].sort((a, b) => (ordem[a.situacao] - ordem[b.situacao]) || cmp(a.membros[0].nome, b.membros[0].nome));
         return `<tr class="cap-detalhe"><td colspan="9"><ul>${linhaInst}${itens.map(e => {
