@@ -1041,6 +1041,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 .op-sit.exec{background:var(--tl-azul-bg);color:var(--tl-azul)} .op-sit.desloc{background:var(--tl-roxo-bg);color:var(--tl-roxo)}
 .op-sit.interr{background:var(--tl-rosa-bg);color:var(--tl-rosa)} .op-sit.atras{background:var(--tl-vermelho-bg);color:var(--tl-vermelho)}
 .op-lista-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
+.op-diag{max-width:220px;font-size:.82rem;white-space:normal}
 .op-busca{flex:1;min-width:200px;padding:7px 12px;border:1px solid var(--cor-borda);border-radius:999px;font:inherit;font-size:.86rem;background:var(--cor-fundo);color:var(--cor-texto)}`;
         document.head.appendChild(s);
     }
@@ -1055,7 +1056,8 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     // O que cada técnico fez hoje (pela timeline do IXC que o robô publica no R2): finalizadas no tempo / passaram,
     // em execução, deslocamento, não concluídas, previstas e atrasadas — separado por grupo do COP, com filtro
     // de cidade e a lista completa das OS do dia. Clicar numa OS abre o pop-up da OS (tlAbrirOs).
-    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", timer: null };
+    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", diag: "", timer: null };
+    const SEM_DIAG = "__sem__";
     // 27/11: filtro de assunto — "g:<grupo de assunto>" (grupoDoAssunto) ou "a:<assunto>"
     const assuntoDoBloco = b => b.info.assunto || b.a || "";
     const grupoAss = a => typeof grupoDoAssunto === "function" ? grupoDoAssunto(a) : "";
@@ -1087,7 +1089,8 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const h = (d.osHojePorId && d.osHojePorId.get(id)) || {};
         return {
             cliente: (c && c.cliente) || o.cliente || h.CLIENTE || "", assunto: (c && c.assunto) || o.assunto || h.ASSUNTO || "",
-            cidade: (c && c.cidade) || nomeBonito(o.cidade || h.CIDADE || ""), bairro: (c && c.bairro) || nomeBonito(h.BAIRRO || "")
+            cidade: (c && c.cidade) || nomeBonito(o.cidade || h.CIDADE || ""), bairro: (c && c.bairro) || nomeBonito(h.BAIRRO || ""),
+            diag: String(o.diag || h.DIAGNOSTICO || "").trim()   // 03/12: o robô manda o diagnóstico em ordens (timeline-dados.json)
         };
     }
     function opModelo() {
@@ -1198,9 +1201,15 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 
         // lista completa
         const bq = norm(op.busca);
-        const lista = tecs.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
-            .filter(({ x, b }) => passaSit(b.sit) && (!bq || norm(`${b.id} ${b.info.cliente} ${b.info.bairro} ${b.info.assunto} ${x.nome}`).includes(bq)))
-            .sort((p, q) => p.b.ini - q.b.ini);
+        const base = tecs.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
+            .filter(({ x, b }) => passaSit(b.sit) && (!bq || norm(`${b.id} ${b.info.cliente} ${b.info.bairro} ${b.info.assunto} ${b.info.diag} ${x.nome}`).includes(bq)));
+        // 03/12: filtro de diagnóstico (opções = diagnósticos da lista já filtrada pelos outros campos)
+        const diags = new Map(); let semDiag = 0;
+        base.forEach(({ b }) => { if (b.info.diag) { const k = norm(b.info.diag); diags.set(k, { nome: b.info.diag, n: ((diags.get(k) || {}).n || 0) + 1 }); } else semDiag++; });
+        const passaDiag = b => !op.diag || (op.diag === SEM_DIAG ? !b.info.diag : norm(b.info.diag) === op.diag);
+        const lista = base.filter(({ b }) => passaDiag(b)).sort((p, q) => p.b.ini - q.b.ini);
+        const selDiag = `<select class="acp-sel" data-op-diag aria-label="Diagnóstico"><option value="">Todos os diagnósticos</option>${[...diags].sort((p, q) => p[1].nome.localeCompare(q[1].nome, "pt-BR"))
+            .map(([k, d]) => `<option value="${esc(k)}" ${op.diag === k ? "selected" : ""}>${esc(d.nome)} (${d.n})</option>`).join("")}${semDiag ? `<option value="${SEM_DIAG}" ${op.diag === SEM_DIAG ? "selected" : ""}>Sem diagnóstico (${semDiag})</option>` : ""}</select>`;
         const tecSel = op.tec && tecs.find(x => x.chave === op.tec);
         op.ultimaLista = lista;
         const htmlLista = `<div class="acp-card" id="opLista">
@@ -1208,11 +1217,12 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
               <b>Lista completa <span class="acp-suave">${lista.length} OS</span></b>
               ${tecSel ? `<button type="button" class="acp-limpar" data-op-tec="">× ${esc(tecSel.nome)}</button>` : ""}
               <div class="acp-abas">${OP_FILTROS.map(([v, r]) => `<button type="button" class="${op.sit === v ? "on" : ""}" data-op-sit="${v}">${r}</button>`).join("")}</div>
-              <input class="op-busca" data-op-busca placeholder="Buscar OS, cliente, bairro, técnico…" value="${esc(op.busca)}">
+              ${selDiag}
+              <input class="op-busca" data-op-busca placeholder="Buscar OS, cliente, bairro, técnico, diagnóstico…" value="${esc(op.busca)}">
               <button type="button" class="acp-copiar" data-op-csv>Baixar CSV</button>
             </div>
             <div class="acp-tab-wrap"><table class="acp-tab">
-              <thead><tr><th>Início</th><th>OS</th><th>Cliente</th><th>Cidade / Bairro</th><th>Assunto</th><th>Técnico</th><th>Situação</th><th>Fim</th><th>Tempo</th></tr></thead>
+              <thead><tr><th>Início</th><th>OS</th><th>Cliente</th><th>Cidade / Bairro</th><th>Assunto</th><th>Técnico</th><th>Situação</th><th>Diagnóstico</th><th>Fim</th><th>Tempo</th></tr></thead>
               <tbody>${lista.map(({ x, b }) => {
                   const dur = b.tipo === "os" ? opMin(b.execIni || b.ini, b.fim || (b.sit === "exec" ? new Date() : null)) : null;
                   return `<tr>
@@ -1223,10 +1233,11 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                     <td class="acp-assunto">${esc(tlCurto(b.info.assunto || b.a))}</td>
                     <td>${esc(x.nome)}<div class="acp-suave">${esc(x.grupo)}</div></td>
                     <td>${opChip(b.sit)}${b.perf && b.sit === "interr" ? `<div class="acp-suave">${esc(b.perf.replace(/^↺\s*/, ""))}</div>` : ""}</td>
+                    <td class="op-diag">${b.info.diag ? esc(b.info.diag) : `<span class="acp-suave">—</span>`}</td>
                     <td class="acp-hora">${b.tipo === "os" ? (b.fim ? hora(b.fim) : "—") : ""}</td>
                     <td class="op-n">${dur != null ? `${dur} min<div class="acp-suave">esperado ${b.exp}</div>` : b.tipo === "prev" ? `<span class="acp-suave">esperado ${b.exp}</span>` : ""}</td>
                   </tr>`;
-              }).join("") || `<tr><td colspan="9" class="acp-suave">Nenhuma OS neste filtro.</td></tr>`}</tbody>
+              }).join("") || `<tr><td colspan="10" class="acp-suave">Nenhuma OS neste filtro.</td></tr>`}</tbody>
             </table></div>
           </div>`;
 
@@ -1269,6 +1280,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         on("[data-op-grupo]", "change", e => { op.grupo = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-assunto]", "change", e => { op.assunto = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-sit]", "click", e => { op.sit = e.currentTarget.dataset.opSit; opRender(); });
+        on("[data-op-diag]", "change", e => { op.diag = e.target.value; opRender(); });
         on("[data-op-tec]", "click", e => {
             const k = e.currentTarget.dataset.opTec; op.tec = !k || op.tec === k ? "" : k; opRender();
             if (op.tec) $("opLista")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1280,9 +1292,9 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         on("[data-op-recarregar]", "click", async () => { est.tl = null; opRender(); await opCarregar(true); });
         on("[data-op-csv]", "click", () => {
             const cel = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-            const cab = ["Início", "OS", "Cliente", "Cidade", "Bairro", "Assunto", "Técnico", "Grupo", "Situação", "Fim", "Esperado (min)"];
+            const cab = ["Início", "OS", "Cliente", "Cidade", "Bairro", "Assunto", "Técnico", "Grupo", "Situação", "Diagnóstico", "Fim", "Esperado (min)"];
             const l = (op.ultimaLista || []).map(({ x, b }) => [hora(b.ini), b.id, b.info.cliente, b.info.cidade, b.info.bairro, tlCurto(b.info.assunto || b.a), x.nome, x.grupo,
-                OP_SIT[b.sit] ? OP_SIT[b.sit][0] : b.sit, b.tipo === "os" && b.fim ? hora(b.fim) : "", b.exp].map(cel).join(";"));
+                OP_SIT[b.sit] ? OP_SIT[b.sit][0] : b.sit, b.info.diag, b.tipo === "os" && b.fim ? hora(b.fim) : "", b.exp].map(cel).join(";"));
             const a = document.createElement("a");
             a.href = URL.createObjectURL(new Blob(["﻿" + [cab.join(";"), ...l].join("\r\n")], { type: "text/csv;charset=utf-8" }));
             a.download = `Operação hoje ${isoDia(new Date())}.csv`; a.click();
