@@ -1,7 +1,10 @@
 // Escala > Capacidade operacional: quantas OS a operação consegue atender por dia,
 // a partir da escala (quem trabalha em cada dia/cidade) × quantas OS cada técnico faz por dia.
 // A configuração (OS/dia) fica em configuracoes_app, chave "capacidade_operacional":
-//   { padrao: { instalador: n, manutencao: n }, porTecnico: { "<id da escala>": n } }
+//   { padrao: { instalador: n, manutencao: n }, porTecnico: { "<id da escala>": n },
+//     instalacao: { "<cidade>": [seg, ter, qua, qui, sex, sáb, dom] } }
+// 03/12 (usuário): INSTALAÇÃO não usa a escala — o gestor informa quantas OS de instalação cada cidade
+// recebe por dia da semana (config.instalacao). A escala só conta a MANUTENÇÃO.
 // Leitura: quem tem login. Gravação: admin (RLS da tabela).
 // Dupla = UMA equipe: vale o maior OS/dia entre os dois técnicos (não soma).
 (function () {
@@ -87,6 +90,8 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         estado.config = {
             padrao: { ...PADRAO_INICIAL, ...(v.padrao || {}) },
             porTecnico: { ...(v.porTecnico || {}) },
+            instalacao: JSON.parse(JSON.stringify(v.instalacao || {})),
+            outros: v,
             salvo: !!data
         };
         estado.configEm = data?.atualizado_em ?? null;
@@ -97,11 +102,12 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         const { data: u } = await supabaseClient.auth.getUser();
         const quem = u?.user?.email ?? null;
         const agora = new Date().toISOString();
-        const valor = { padrao: cfg.padrao, porTecnico: cfg.porTecnico };
+        // mantém campos que outra cópia do site use (ex.: Gestão COP ainda lê padrao.instalador)
+        const valor = { ...(estado.config?.outros || {}), padrao: cfg.padrao, porTecnico: cfg.porTecnico, instalacao: cfg.instalacao };
         const { error } = await supabaseClient.from("configuracoes_app")
             .upsert({ chave: CHAVE, valor, atualizado_em: agora, atualizado_por: quem });
         if (error) throw error;
-        estado.config = { ...valor, salvo: true };
+        estado.config = { ...valor, outros: valor, salvo: true };
         estado.configEm = agora; estado.configPor = quem;
     }
 
@@ -114,7 +120,7 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
 
     // Equipes do dia (dupla = 1 equipe), com cidade, setor e OS/dia
     function equipesDoDia(techs, data) {
-        const dia = EscalaDia.montarDia(techs, data).filter(d => d.trabalha);
+        const dia = EscalaDia.montarDia(techs, data).filter(d => d.trabalha && d.resumo.situacao !== "instalador");
         const vistos = new Set();
         const equipes = [];
         const aux = d => (d.parceiro && d.papel === "auxiliar" ? 1 : 0);
@@ -136,6 +142,17 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
             });
         }
         return equipes;
+    }
+
+    // instalação informada: OS da cidade no dia (índice 0 = segunda)
+    const idxDia = data => (data.getDay() + 6) % 7;
+    function instalacaoDoDia(data) {
+        const out = new Map();
+        for (const [c, v] of Object.entries(estado.config.instalacao || {})) {
+            const n = Number((v || [])[idxDia(data)] || 0);
+            if (n > 0) out.set(c, n);
+        }
+        return out;
     }
 
     function segundaDaSemana(offset) {
@@ -210,36 +227,36 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         if (!techs.length) { alvo.innerHTML = '<p class="alerta-vazio">Nenhum técnico cadastrado na escala ainda.</p>'; return; }
 
         // equipes por dia
-        const porDia = dias.map(d => ({ data: d, iso: iso(d), equipes: equipesDoDia(techs, d), feriado: EscalaDia.FERIADOS[iso(d)] }));
+        const porDia = dias.map(d => ({ data: d, iso: iso(d), equipes: equipesDoDia(techs, d), inst: instalacaoDoDia(d), feriado: EscalaDia.FERIADOS[iso(d)] }));
         const sel = porDia.find(p => p.iso === estado.diaSel) || porDia[0];
 
-        const cidades = [...new Set(porDia.flatMap(p => p.equipes.map(e => e.cidade)))]
-            .sort((a, b) => {
-                const tot = c => sel.equipes.filter(e => e.cidade === c).reduce((s, e) => s + e.os, 0);
-                return tot(b) - tot(a) || cmp(a, b);
-            });
-
         const soma = (lista, f = () => true) => lista.filter(f).reduce((s, e) => s + e.os, 0);
+        const instDe = (p, c) => (c === undefined ? [...p.inst.values()].reduce((a, b) => a + b, 0) : p.inst.get(c) || 0);
+        const manDe = (p, c) => soma(p.equipes, e => c === undefined || e.cidade === c);
+        const cidades = [...new Set(porDia.flatMap(p => [...p.equipes.map(e => e.cidade), ...p.inst.keys()]))]
+            .sort((a, b) => (instDe(sel, b) + manDe(sel, b)) - (instDe(sel, a) + manDe(sel, a)) || cmp(a, b));
+
         const kpis = [
-            { rot: "Capacidade do dia", val: soma(sel.equipes), suf: "OS" },
-            { rot: "Equipes em campo", val: sel.equipes.length, suf: "" },
-            { rot: "Instalação", val: soma(sel.equipes, e => e.situacao === "instalador"), suf: "OS" },
-            { rot: "Manutenção", val: soma(sel.equipes, e => e.situacao === "manutencao"), suf: "OS" }
+            { rot: "Capacidade do dia", val: instDe(sel) + manDe(sel), suf: "OS" },
+            { rot: "Instalação (informada)", val: instDe(sel), suf: "OS" },
+            { rot: "Manutenção (escala)", val: manDe(sel), suf: "OS" },
+            { rot: "Equipes de manutenção", val: sel.equipes.length, suf: "" }
         ];
         const tituloDia = sel.data.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
 
-        const celula = (lista, ativo) => {
-            const v = soma(lista), n = lista.length;
-            return `<td class="${ativo ? "sel" : ""}${v ? "" : " cap-zero"}"><span class="cap-num">${v || "–"}</span>${n ? `<span class="cap-eq">${n} eq.</span>` : ""}</td>`;
+        const celula = (p, c) => {
+            const i = instDe(p, c), m = manDe(p, c), v = i + m;
+            return `<td class="${p.iso === sel.iso ? "sel" : ""}${v ? "" : " cap-zero"}"><span class="cap-num">${v || "–"}</span>${v ? `<span class="cap-eq">${i ? `inst ${i}` : ""}${i && m ? " · " : ""}${m ? `manut ${m}` : ""}</span>` : ""}</td>`;
         };
+        const semana = c => porDia.reduce((s, p) => s + instDe(p, c) + manDe(p, c), 0);
 
         const linhas = cidades.map(c => {
             const aberta = estado.abertas.has(c);
-            const detalhe = aberta ? detalheCidade(sel.equipes.filter(e => e.cidade === c), sel) : "";
+            const detalhe = aberta ? detalheCidade(sel.equipes.filter(e => e.cidade === c), sel, instDe(sel, c)) : "";
             return `<tr>
                 <td><button type="button" class="cap-cidade-btn${aberta ? " aberta" : ""}" data-cidade="${esc(c)}">${esc(c)}</button></td>
-                ${porDia.map(p => celula(p.equipes.filter(e => e.cidade === c), p.iso === sel.iso)).join("")}
-                <td><span class="cap-num">${soma(porDia.flatMap(p => p.equipes.filter(e => e.cidade === c)))}</span></td>
+                ${porDia.map(p => celula(p, c)).join("")}
+                <td><span class="cap-num">${semana(c)}</span></td>
             </tr>${detalhe}`;
         }).join("");
 
@@ -261,14 +278,15 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
                     <tbody>${linhas || `<tr><td colspan="9">Ninguém em escala nesta semana.</td></tr>`}</tbody>
                     <tfoot><tr class="cap-total">
                         <td>Total</td>
-                        ${porDia.map(p => celula(p.equipes, p.iso === sel.iso)).join("")}
-                        <td><span class="cap-num">${soma(porDia.flatMap(p => p.equipes))}</span></td>
+                        ${porDia.map(p => celula(p)).join("")}
+                        <td><span class="cap-num">${semana()}</span></td>
                     </tr></tfoot>
                 </table>
             </div>
-            <p class="cap-nota">Capacidade = soma das OS/dia das equipes em escala naquele dia (folga, férias, atestado e "outras atividades" não contam; técnico deslocado conta na cidade onde está).
+            <p class="cap-nota">Capacidade = <strong>instalação informada</strong> (OS por dia que cada cidade recebe, em ⚙ Configurar — não depende da escala)
+                + <strong>manutenção</strong> (OS/dia das equipes de manutenção em escala naquele dia; folga, férias, atestado e "outras atividades" não contam; técnico deslocado conta na cidade onde está).
                 Dupla conta como <strong>uma</strong> equipe e vale o maior OS/dia entre os dois.
-                Padrão atual: Instalação <strong>${estado.config.padrao.instalador}</strong> OS/dia · Manutenção <strong>${estado.config.padrao.manutencao}</strong> OS/dia
+                Padrão atual da manutenção: <strong>${estado.config.padrao.manutencao}</strong> OS/dia
                 · ${Object.keys(estado.config.porTecnico).length} técnico(s) com valor próprio.
                 ${estado.config.salvo ? `Configuração salva${estado.configEm ? " em " + new Date(estado.configEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : ""}${estado.configPor ? " por " + esc(estado.configPor) : ""}.` : "<strong>Valores iniciais de exemplo — ajuste em ⚙ Configurar.</strong>"}</p>`;
 
@@ -280,11 +298,12 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         }));
     }
 
-    function detalheCidade(equipes, sel) {
-        if (!equipes.length) return `<tr class="cap-detalhe"><td colspan="9">Nenhuma equipe nesta cidade em ${esc(sel.data.toLocaleDateString("pt-BR"))}.</td></tr>`;
+    function detalheCidade(equipes, sel, inst = 0) {
+        const linhaInst = inst ? `<li><span>Instalação<span class="cap-tag">informada</span></span><span>${inst} OS</span></li>` : "";
+        if (!equipes.length) return `<tr class="cap-detalhe"><td colspan="9">${linhaInst ? `<ul>${linhaInst}</ul>` : ""}Nenhuma equipe de manutenção nesta cidade em ${esc(sel.data.toLocaleDateString("pt-BR"))}.</td></tr>`;
         const ordem = { manutencao: 0, instalador: 1 };
         const itens = [...equipes].sort((a, b) => (ordem[a.situacao] - ordem[b.situacao]) || cmp(a.membros[0].nome, b.membros[0].nome));
-        return `<tr class="cap-detalhe"><td colspan="9"><ul>${itens.map(e => {
+        return `<tr class="cap-detalhe"><td colspan="9"><ul>${linhaInst}${itens.map(e => {
             const nomes = e.membros.map(t => nomeSemSufixo(t.nome)).join(" + ");
             const terc = terceiraDe(e.membros[0].nome);
             return `<li><span>${esc(nomes)}<span class="cap-tag">${SITUACAO[e.situacao]}</span>${e.membros.length > 1 ? '<span class="cap-tag">dupla</span>' : ""}${terc ? `<span class="cap-tag">${terc}</span>` : ""}${e.temporaria ? '<span class="cap-tag">temp.</span>' : ""}${e.ajustado ? '<span class="cap-tag ajuste">valor próprio</span>' : ""}</span><span>${e.os} OS</span></li>`;
@@ -299,7 +318,7 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         const dis = admin ? "" : " disabled";
         const filtro = estado.filtroCfg.toLowerCase();
         const porCidade = new Map();
-        [...techs].sort((a, b) => cmp(a.nome, b.nome)).forEach(t => {
+        [...techs].filter(t => t.setor === "Manutenção").sort((a, b) => cmp(a.nome, b.nome)).forEach(t => {
             if (filtro && !(`${t.nome} ${t.cidade}`.toLowerCase().includes(filtro))) return;
             const c = t.cidade || "Sem cidade";
             if (!porCidade.has(c)) porCidade.set(c, []);
@@ -307,11 +326,23 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         });
         const setorDe = t => (t.setor === "Manutenção" ? "manutencao" : "instalador");
 
+        // cidades da instalação: as da escala + as já configuradas + as que o usuário acrescentar
+        const rasc0 = estado.rascunho;
+        const cidadesInst = [...new Set([...techs.map(t => t.cidade).filter(Boolean), ...Object.keys((rasc0 || cfg).instalacao || {})])].sort(cmp);
+        const valInst = (c, i) => { const v = ((rasc0 || cfg).instalacao || {})[c]; return v && v[i] ? v[i] : ""; };
+
         caixa.innerHTML = `<div class="cap-cfg">
-            <h3>Quantas OS cada técnico faz por dia</h3>
-            <p>O padrão vale para todo mundo do setor. Para um técnico específico, preencha o campo dele; deixe em branco para usar o padrão.${admin ? "" : " <strong>Só administrador pode alterar.</strong>"}</p>
+            <h3>Instalação: quantas OS cada cidade recebe por dia</h3>
+            <p>Não usa a escala dos instaladores — vale o número informado para o dia da semana. Em branco = 0.${admin ? "" : " <strong>Só administrador pode alterar.</strong>"}</p>
+            <div class="cap-tabela-wrap" style="margin:0 0 16px"><table class="cap-tabela cap-inst">
+                <thead><tr><th>Cidade</th>${DIAS_CURTOS.map(d => `<th>${d}</th>`).join("")}</tr></thead>
+                <tbody>${cidadesInst.map(c => `<tr><td>${esc(c)}</td>${DIAS_CURTOS.map((_, i) => `<td><input type="number" min="0" step="1" data-inst-cid="${esc(c)}" data-inst-dia="${i}" value="${valInst(c, i)}" placeholder="0"${dis} aria-label="Instalações em ${esc(c)} — ${DIAS_CURTOS[i]}" style="width:64px"></td>`).join("")}</tr>`).join("")}</tbody>
+            </table></div>
+            ${admin ? `<div class="cap-cfg-padrao"><label>Outra cidade<input type="search" id="capNovaCid" placeholder="Nome da cidade…"></label><button type="button" class="cap-btn" id="capAddCid" style="align-self:end">+ Incluir cidade</button>
+                <button type="button" class="cap-btn" id="capCopiarSeg" style="align-self:end" title="Copia o valor de segunda para terça a sexta em todas as cidades">Repetir segunda até sexta</button></div>` : ""}
+            <h3>Manutenção: quantas OS cada técnico faz por dia</h3>
+            <p>O padrão vale para todo técnico de manutenção. Para um técnico específico, preencha o campo dele; deixe em branco para usar o padrão.</p>
             <div class="cap-cfg-padrao">
-                <label>Padrão Instalação (OS/dia)<input type="number" min="0" step="0.5" id="capPadInst" value="${esc(cfg.padrao.instalador)}"${dis}></label>
                 <label>Padrão Manutenção (OS/dia)<input type="number" min="0" step="0.5" id="capPadMan" value="${esc(cfg.padrao.manutencao)}"${dis}></label>
                 <label>Buscar técnico<input type="search" id="capBuscaCfg" placeholder="Nome ou cidade…" value="${esc(estado.filtroCfg)}"></label>
             </div>
@@ -329,12 +360,25 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
         </div>`;
 
         // valores digitados ficam guardados enquanto filtra
-        const rascunho = estado.rascunho || (estado.rascunho = { padrao: { ...cfg.padrao }, porTecnico: { ...cfg.porTecnico } });
-        caixa.querySelector("#capPadInst").value = rascunho.padrao.instalador;
+        const rascunho = estado.rascunho || (estado.rascunho = { padrao: { ...cfg.padrao }, porTecnico: { ...cfg.porTecnico }, instalacao: JSON.parse(JSON.stringify(cfg.instalacao || {})) });
         caixa.querySelector("#capPadMan").value = rascunho.padrao.manutencao;
+        caixa.querySelectorAll("[data-inst-cid]").forEach(inp => inp.addEventListener("input", () => {
+            const c = inp.dataset.instCid, i = +inp.dataset.instDia;
+            const v = rascunho.instalacao[c] || (rascunho.instalacao[c] = [0, 0, 0, 0, 0, 0, 0]);
+            v[i] = Math.max(0, Number(inp.value || 0));
+        }));
+        caixa.querySelector("#capAddCid")?.addEventListener("click", () => {
+            const n = caixa.querySelector("#capNovaCid").value.trim();
+            if (!n) return;
+            if (!rascunho.instalacao[n]) rascunho.instalacao[n] = [0, 0, 0, 0, 0, 0, 0];
+            desenharConfig(techs);
+        });
+        caixa.querySelector("#capCopiarSeg")?.addEventListener("click", () => {
+            for (const v of Object.values(rascunho.instalacao)) for (let i = 1; i <= 4; i++) v[i] = v[0];
+            desenharConfig(techs);
+        });
         caixa.querySelectorAll("[data-tec]").forEach(inp => { inp.value = rascunho.porTecnico[inp.dataset.tec] ?? ""; });
 
-        caixa.querySelector("#capPadInst").addEventListener("input", e => { rascunho.padrao.instalador = Number(e.target.value || 0); atualizarPlaceholders(); });
         caixa.querySelector("#capPadMan").addEventListener("input", e => { rascunho.padrao.manutencao = Number(e.target.value || 0); atualizarPlaceholders(); });
         caixa.querySelectorAll("[data-tec]").forEach(inp => inp.addEventListener("input", () => {
             if (inp.value === "") delete rascunho.porTecnico[inp.dataset.tec];
@@ -360,7 +404,9 @@ html[data-tema="dark"] #secao-escala-capacidade .cap-aviso.erro{ background:#4a2
                 const ids = new Set(techs.map(t => String(t.id)));
                 const porTecnico = Object.fromEntries(Object.entries(rascunho.porTecnico)
                     .filter(([id, v]) => ids.has(String(id)) && v !== "" && v !== null && !Number.isNaN(Number(v))));
-                await gravarConfig({ padrao: { instalador: Number(rascunho.padrao.instalador) || 0, manutencao: Number(rascunho.padrao.manutencao) || 0 }, porTecnico });
+                const instalacao = Object.fromEntries(Object.entries(rascunho.instalacao)
+                    .map(([c, v]) => [c, (v || []).map(n => Math.max(0, Number(n) || 0))]).filter(([, v]) => v.some(n => n > 0)));
+                await gravarConfig({ padrao: { instalador: Number(rascunho.padrao.instalador) || 0, manutencao: Number(rascunho.padrao.manutencao) || 0 }, porTecnico, instalacao });
                 estado.configurando = false; estado.rascunho = null;
                 desenhar();
                 aviso("Configuração salva. A capacidade já foi recalculada.");
