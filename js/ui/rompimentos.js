@@ -72,8 +72,22 @@ const ROMP_ROTULO_CAT = {
     outro: { ico: "⚠️", nome: "Queda em massa", dica: "logins caídos juntos (causa não informada)" }
 };
 
+// 03/12 (cota de LOG do Supabase: 45% em 3 dias): a lista só é baixada de novo quando o robô sincroniza
+// (1 consulta de 1 linha p/ saber); TV e cabeçalho recalculavam tudo a cada 90 s / atualização.
+let rompOfflineMemo = { sync: null, linhas: [] };
 async function buscarClientesOffline() {
     if (typeof supabaseClient === "undefined") return [];
+    let sync = null;
+    try {
+        const { data } = await supabaseClient.from("clientes_offline").select("sincronizado_em").order("sincronizado_em", { ascending: false }).limit(1);
+        sync = data && data[0] && data[0].sincronizado_em;
+    } catch (e) { }
+    if (sync && sync === rompOfflineMemo.sync && rompOfflineMemo.linhas.length) return rompOfflineMemo.linhas;
+    const linhas = await buscarClientesOfflineTudo();
+    if (sync && linhas.length) rompOfflineMemo = { sync, linhas };
+    return linhas;
+}
+async function buscarClientesOfflineTudo() {
     const linhas = [];
     for (let de = 0; ; de += 1000) {
         const { data, error } = await supabaseClient
@@ -126,17 +140,36 @@ async function rompOsPorLogin() {
     return mapa;
 }
 
+// 03/12: nome do cliente por login guardado no navegador (7 dias) — antes buscava ~2.700 logins em lotes de 150
+// a cada atualização, em cada computador (clientes_cto = metade das chamadas do Supabase). Só busca os que faltam.
+const ROMP_NOMES_CHAVE = "rompNomesPorLogin.v1", ROMP_NOMES_DIAS = 7;
+let rompNomesMemo = null;
+function rompNomesLer() {
+    if (rompNomesMemo) return rompNomesMemo;
+    rompNomesMemo = { em: Date.now(), n: {} };
+    try {
+        const x = JSON.parse(localStorage.getItem(ROMP_NOMES_CHAVE) || "null");
+        if (x && x.n && Date.now() - x.em < ROMP_NOMES_DIAS * 864e5) rompNomesMemo = x;
+    } catch (e) { }
+    return rompNomesMemo;
+}
 async function rompNomesPorLogin(logins) {
     const mapa = new Map();
     if (typeof supabaseClient === "undefined" || !logins.length) return mapa;
+    const memo = rompNomesLer();
     const unicos = [...new Set(logins)];
-    for (let i = 0; i < unicos.length; i += 150) {
-        const fatia = unicos.slice(i, i + 150);
+    const faltam = unicos.filter(l => !(l in memo.n));
+    for (let i = 0; i < faltam.length; i += 150) {
+        const fatia = faltam.slice(i, i + 150);
         try {
-            const { data } = await supabaseClient.from("clientes_cto").select("login, cliente").in("login", fatia);
-            (data || []).forEach(r => { if (r.login && r.cliente) mapa.set(r.login, r.cliente); });
+            const { data, error } = await supabaseClient.from("clientes_cto").select("login, cliente").in("login", fatia);
+            if (error) continue;
+            fatia.forEach(l => { memo.n[l] = ""; });                       // sem cadastro: não pergunta de novo até expirar
+            (data || []).forEach(r => { if (r.login && r.cliente) memo.n[r.login] = r.cliente; });
         } catch (e) {  }
     }
+    if (faltam.length) try { localStorage.setItem(ROMP_NOMES_CHAVE, JSON.stringify(memo)); } catch (e) { }
+    unicos.forEach(l => { if (memo.n[l]) mapa.set(l, memo.n[l]); });
     return mapa;
 }
 

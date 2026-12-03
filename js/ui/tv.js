@@ -564,6 +564,9 @@ const TV = (() => {
     }
 
     async function tick() {
+        // 03/12 (cota de log do Supabase): TV ligada de madrugada não consulta (22h–6h); a 1ª carga sempre roda
+        const h = new Date().getHours();
+        if (dados && (h >= 22 || h < 6)) return;
         try {
             dados = await recalcular();
             pintar();
