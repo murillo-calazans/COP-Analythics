@@ -209,7 +209,9 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         }
     }
     // 30/11: as minhas tarefas em aberto, para o quadro de notificações do canto
-    window.tarefasMinhasAbertas = () => (T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t))
+    // 03/12: + os itens de hoje/atrasados da Minha agenda (js/ui/minhaagenda.js)
+    window.tarefasMinhasAbertas = () => [...(T.abertas || []).filter(t => (t.responsavel_id === eu() && aberta(t)) || doPool(t)),
+        ...(window.MinhaAgenda ? window.MinhaAgenda.pendentes() : [])]
         .sort((a, b) => (atrasada(b) - atrasada(a)) || String(a.prazo || "9999").localeCompare(String(b.prazo || "9999")));
     window.tarefaAtrasada = atrasada;
 
@@ -308,13 +310,23 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         estilo();
         if (!APP?.usuario) { alvo.innerHTML = `<div class="tf-card tf-vazio">Entre no site para ver suas tarefas.</div>`; return; }
         if (T.lista === null) { alvo.innerHTML = `<div class="tf-card tf-vazio">Carregando as tarefas…</div>`; return; }
-        if (!gestor()) T.aba = "minhas";
+        if (!gestor() && T.aba !== "agenda") T.aba = "minhas";
         else if (T.aba === null) T.aba = "equipe";      // admin/editor abrem no acompanhamento da equipe
-        const abas = gestor() ? `<div class="tf-abas">
+        // 03/12: aba Minha agenda (pessoal, só o próprio usuário vê) para todo mundo
+        const nAg = window.MinhaAgenda ? window.MinhaAgenda.pendentes().length : 0;
+        const abas = `<div class="tf-abas">
               <button type="button" class="${T.aba === "minhas" ? "on" : ""}" data-tf-aba="minhas">Minhas tarefas</button>
-              <button type="button" class="${T.aba === "equipe" ? "on" : ""}" data-tf-aba="equipe">Designar e acompanhar</button>
-              <button type="button" class="${T.aba === "auditoria" ? "on" : ""}" data-tf-aba="auditoria">Auditoria</button>
-            </div>` : `<b>Minhas tarefas</b>`;
+              <button type="button" class="${T.aba === "agenda" ? "on" : ""}" data-tf-aba="agenda" title="Suas pendências pessoais — só você vê">Minha agenda${nAg ? ` <b>${nAg}</b>` : ""}</button>
+              ${gestor() ? `<button type="button" class="${T.aba === "equipe" ? "on" : ""}" data-tf-aba="equipe">Designar e acompanhar</button>
+              <button type="button" class="${T.aba === "auditoria" ? "on" : ""}" data-tf-aba="auditoria">Auditoria</button>` : ""}
+            </div>`;
+        if (T.aba === "agenda") {
+            alvo.innerHTML = `<div class="tf-topo">${abas}</div><div id="tfAgendaAlvo"></div>`;
+            alvo.querySelectorAll("[data-tf-aba]").forEach(b => b.addEventListener("click", e => { T.aba = e.currentTarget.dataset.tfAba; render(); }));
+            if (window.MinhaAgenda) window.MinhaAgenda.render($("tfAgendaAlvo"));
+            else $("tfAgendaAlvo").innerHTML = `<div class="tf-card tf-vazio">A agenda não carregou — recarregue a página.</div>`;
+            return;
+        }
         alvo.innerHTML = `
           ${T.erro ? `<div class="tf-aviso erro">${esc(T.erro)}</div>` : ""}
           <div class="tf-topo">${abas}
@@ -705,7 +717,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         clearInterval(T.timer);
         T.timer = setInterval(async () => {
             if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); clearInterval(T.chatTimer); return; }
-            if (T.retornoAberto || T.form || document.activeElement?.dataset?.tfChatIn) return;      // não atrapalha quem está digitando
+            if (T.retornoAberto || T.form || T.aba === "agenda" || document.activeElement?.dataset?.tfChatIn) return;      // não atrapalha quem está digitando (a agenda se atualiza sozinha)
             await carregar(); render();
         }, 300000);   // 5 min (economia de egress)
     }
@@ -717,7 +729,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         if (seloTimer) return;
         const tick = async () => {
             if (!APP?.usuario?.id || typeof supabaseClient === "undefined") return;
-            if ($("secao-tarefas")?.classList.contains("ativa")) { await carregar(); render(); }
+            if ($("secao-tarefas")?.classList.contains("ativa")) { await carregar(); if (T.aba !== "agenda") render(); }
             else await carregarLeve();
         };
         const esperaLogin = setInterval(() => { if (APP?.usuario?.id) { clearInterval(esperaLogin); tick(); } }, 1500);
