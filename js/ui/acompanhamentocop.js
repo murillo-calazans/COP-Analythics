@@ -1043,9 +1043,6 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 .op-lista-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
 .op-diag{max-width:220px;font-size:.82rem;white-space:normal}
 .op-prod{display:grid;gap:2px}
-.op-prod-cid{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
-.op-prod-cid button{padding:3px 10px;border:1px solid var(--cor-borda);border-radius:999px;background:var(--cor-fundo);color:var(--cor-texto);font:inherit;font-size:.8rem;cursor:pointer}
-.op-prod-cid button:hover{background:var(--cor-fundo-elevado)} .op-prod-cid small{color:var(--cor-texto-suave)}
 .op-prod-l{display:grid;grid-template-columns:34px minmax(150px,240px) 1fr 40px 74px;align-items:center;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--cor-texto);font:inherit;text-align:left;cursor:pointer}
 .op-prod-l:hover,.op-prod-l.on{background:var(--cor-fundo-elevado)}
 .op-prod-pos{color:var(--cor-texto-suave);font-size:.82rem;text-align:right}
@@ -1223,29 +1220,12 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
               </div>`;
         };
 
-        // 03/12: produtividade de hoje — só OS finalizadas por técnico × a média (mesmo recorte de cidade/grupo/assunto)
+        // 03/12: produtividade de hoje (média por técnico, sempre a média geral do recorte; sem média por cidade) — só OS finalizadas por técnico × a média (mesmo recorte de cidade/grupo/assunto)
         // conta OS distintas: OS reaberta e finalizada de novo no mesmo dia (2 visitas "finalizada") vale 1
         const finOs = blocos => new Set(blocos.filter(b => b.sit === "fin" || b.sit === "fin-over").map(b => String(b.id))).size;
         const prod = tecs.map(x => ({ x, fin: finOs(x.blocos), temOs: x.blocos.some(b => b.tipo === "os") }))
             .filter(r => r.temOs).sort((a, b) => b.fin - a.fin || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
         prod.forEach((r, i) => { r.pos = i && r.fin === prod[i - 1].fin ? prod[i - 1].pos : i + 1; });   // empate = mesma posição
-        // por cidade (só com "Todas as cidades"): mesmo cálculo que se a cidade fosse escolhida no filtro
-        const porCid = new Map();
-        if (!op.cidade) tecs.forEach(x => {
-            const cs = new Map();
-            x.blocos.forEach(b => {
-                const ks = b.info.cidade ? [[norm(b.info.cidade), b.info.cidade]] : cidadesDe(x).map(c => [norm(c), nomeBonito(c)]);
-                ks.forEach(([k, nome]) => { if (!cs.has(k)) cs.set(k, { nome, bl: [] }); cs.get(k).bl.push(b); });
-            });
-            cs.forEach(({ nome, bl }, k) => {
-                if (!bl.some(b => b.tipo === "os")) return;
-                const c = porCid.get(k) || porCid.set(k, { nome, tecs: 0, fin: 0 }).get(k);
-                c.tecs++; c.fin += finOs(bl);
-            });
-        });
-        const cidLista = [...porCid.values()].map(c => ({ ...c, med: c.fin / c.tecs })).sort((a, b) => b.med - a.med || a.nome.localeCompare(b.nome, "pt-BR"));
-        const htmlCid = cidLista.length > 1 ? `<div class="op-prod-cid"><span class="acp-suave">Média por cidade:</span>${cidLista.map(c =>
-            `<button type="button" data-op-cid="${esc(c.nome)}" title="${c.tecs} técnico${c.tecs === 1 ? "" : "s"} com OS · ${c.fin} finalizadas — clique para filtrar a cidade"><b>${esc(c.nome)}</b> ${c.med.toFixed(1).replace(".", ",")} <small>(${c.fin}/${c.tecs})</small></button>`).join("")}</div>` : "";
         const finTot = prod.reduce((s, r) => s + r.fin, 0);
         const med = prod.length ? finTot / prod.length : 0, maxFin = Math.max(1, ...prod.map(r => r.fin));
         const medTxt = med.toFixed(1).replace(".", ",");
@@ -1255,7 +1235,6 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
               <b>Produtividade de hoje</b>
               <span class="acp-suave">${prod.length} técnico${prod.length === 1 ? "" : "s"} com OS · <b>${finTot}</b> finalizadas · média <b>${medTxt}</b> por técnico · ${acima} acima e ${abaixo} abaixo da média</span>
             </div>
-            ${htmlCid}
             <div class="op-prod">${prod.map(r => {
                 const dif = r.fin - med, cls = dif > 0.05 ? "acima" : dif < -0.05 ? "abaixo" : "na";
                 return `<button type="button" class="op-prod-l ${op.tec === r.x.chave ? "on" : ""}" data-op-tec="${esc(r.x.chave)}" title="Ver as OS deste técnico na lista completa">
@@ -1266,7 +1245,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                   <span class="op-prod-dif ${cls}">${cls === "na" ? "na média" : `${dif > 0 ? "+" : "−"}${Math.abs(dif).toFixed(1).replace(".", ",")}`}</span>
                 </button>`;
             }).join("") || `<p class="acp-suave">Nenhum técnico com OS hoje neste recorte.</p>`}</div>
-            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem">OS finalizadas hoje (timeline do IXC), no recorte de cidade/grupo/assunto acima; OS finalizada 2 vezes no dia conta 1. Média = finalizadas ÷ técnicos que tiveram OS hoje (quem anda de dupla sem OS no nome não entra). A linha vertical é a média; verde = acima, vermelho = abaixo. Clique no técnico para ver as OS dele na lista abaixo.</p>
+            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem">OS finalizadas hoje (timeline do IXC), no recorte de cidade/grupo/assunto acima; OS finalizada 2 vezes no dia conta 1. Média = finalizadas ÷ técnicos que tiveram OS hoje — cada técnico conta uma vez, mesmo atendendo mais de uma cidade, e todos são comparados com essa média (quem anda de dupla sem OS no nome não entra). A linha vertical é a média; verde = acima, vermelho = abaixo. Clique no técnico para ver as OS dele na lista abaixo.</p>
           </div>`;
 
         // lista completa
@@ -1350,7 +1329,6 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         on("[data-op-cidade]", "change", e => { op.cidade = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-grupo]", "change", e => { op.grupo = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-assunto]", "change", e => { op.assunto = e.target.value; op.tec = ""; opRender(); });
-        on("[data-op-cid]", "click", e => { op.cidade = e.currentTarget.dataset.opCid; op.tec = ""; opRender(); });
         on("[data-op-sit]", "click", e => { op.sit = e.currentTarget.dataset.opSit; opRender(); });
         on("[data-op-diag]", "change", e => { op.diag = e.target.value; opRender(); });
         on("[data-op-tec]", "click", e => {
