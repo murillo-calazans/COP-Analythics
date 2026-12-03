@@ -1042,6 +1042,21 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 .op-sit.interr{background:var(--tl-rosa-bg);color:var(--tl-rosa)} .op-sit.atras{background:var(--tl-vermelho-bg);color:var(--tl-vermelho)}
 .op-lista-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:10px}
 .op-diag{max-width:220px;font-size:.82rem;white-space:normal}
+.op-prod{display:grid;gap:2px}
+.op-prod-cid{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px}
+.op-prod-cid button{padding:3px 10px;border:1px solid var(--cor-borda);border-radius:999px;background:var(--cor-fundo);color:var(--cor-texto);font:inherit;font-size:.8rem;cursor:pointer}
+.op-prod-cid button:hover{background:var(--cor-fundo-elevado)} .op-prod-cid small{color:var(--cor-texto-suave)}
+.op-prod-l{display:grid;grid-template-columns:34px minmax(150px,240px) 1fr 40px 74px;align-items:center;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--cor-texto);font:inherit;text-align:left;cursor:pointer}
+.op-prod-l:hover,.op-prod-l.on{background:var(--cor-fundo-elevado)}
+.op-prod-pos{color:var(--cor-texto-suave);font-size:.82rem;text-align:right}
+.op-prod-nome{display:grid;min-width:0} .op-prod-nome b,.op-prod-nome small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .op-prod-nome small{color:var(--cor-texto-suave);font-size:.74rem}
+.op-prod-barra{position:relative;height:14px;border-radius:7px;background:var(--cor-fundo-elevado)}
+.op-prod-barra i{position:absolute;left:0;top:0;bottom:0;border-radius:7px;background:var(--cor-primaria)}
+.op-prod-barra i.acima{background:var(--tl-verde)} .op-prod-barra i.abaixo{background:var(--tl-vermelho)}
+.op-prod-barra em{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--cor-texto)}
+.op-prod-n{text-align:right;font-size:1.05rem}
+.op-prod-dif{font-size:.8rem;text-align:right} .op-prod-dif.acima{color:var(--tl-verde)} .op-prod-dif.abaixo{color:var(--tl-vermelho)} .op-prod-dif.na{color:var(--cor-texto-suave)}
+@media (max-width:640px){.op-prod-l{grid-template-columns:28px 1fr 34px 60px}.op-prod-barra{grid-column:2/-1;grid-row:2}}
 .op-busca{flex:1;min-width:200px;padding:7px 12px;border:1px solid var(--cor-borda);border-radius:999px;font:inherit;font-size:.86rem;background:var(--cor-fundo);color:var(--cor-texto)}`;
         document.head.appendChild(s);
     }
@@ -1102,8 +1117,17 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             for (const lt of linhas) if (mesmoNome(lt.nome, t.nome) && (semSufixo(lt.nome) === semSufixo(t.nome) || !outros.has(semSufixo(lt.nome)))) { blocos.push(...lt.blocos); usadas.add(lt); }
             tecs.push({ chave: `${gi}|${t.id || norm(t.nome)}`, nome: curto(t.nome), t, gi, grupo: g.nome, cidade: t.cidade || "", dupla: t.dupla || "", blocos });
         }
-        for (const lt of linhas) if (!usadas.has(lt) && lt.blocos.length)
-            tecs.push({ chave: `-1|${norm(lt.nome)}|${norm(lt.cidade)}`, nome: lt.fora ? `Fora da escala (${lt.cidade})` : curto(nomeBonito(lt.nome)), t: null, gi: -1, grupo: "Fora dos grupos", cidade: lt.cidade === "Sem cidade" ? "" : lt.cidade, blocos: [...lt.blocos] });
+        // 03/12: a timeline separa o técnico por cidade da OS (uma linha por cidade); fora dos grupos
+        // junta pelo nome, senão quem atende 2 cidades aparecia 2 vezes (e contava 2 técnicos na média)
+        const fora = new Map();
+        for (const lt of linhas) if (!usadas.has(lt) && lt.blocos.length) {
+            const cid = lt.cidade === "Sem cidade" ? "" : lt.cidade;
+            const k = lt.fora ? `-1|fora|${norm(lt.cidade)}` : `-1|${norm(lt.nome)}`;
+            const x = fora.get(k);
+            if (x) { x.blocos.push(...lt.blocos); if (cid && !cidadesDe(x).some(c => norm(c) === norm(cid))) x.cidade = [x.cidade, cid].filter(Boolean).join(", "); continue; }
+            const novo = { chave: k, nome: lt.fora ? `Fora da escala (${lt.cidade})` : curto(nomeBonito(lt.nome)), t: null, gi: -1, grupo: "Fora dos grupos", cidade: cid, blocos: [...lt.blocos] };
+            fora.set(k, novo); tecs.push(novo);
+        }
         for (const x of tecs) x.blocos = x.blocos.map(b => ({ ...b, sit: sitDe(b), info: opInfoOs(String(b.id)) })).sort((a, b) => a.ini - b.ini);
         return tecs;
     }
@@ -1199,6 +1223,52 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
               </div>`;
         };
 
+        // 03/12: produtividade de hoje — só OS finalizadas por técnico × a média (mesmo recorte de cidade/grupo/assunto)
+        // conta OS distintas: OS reaberta e finalizada de novo no mesmo dia (2 visitas "finalizada") vale 1
+        const finOs = blocos => new Set(blocos.filter(b => b.sit === "fin" || b.sit === "fin-over").map(b => String(b.id))).size;
+        const prod = tecs.map(x => ({ x, fin: finOs(x.blocos), temOs: x.blocos.some(b => b.tipo === "os") }))
+            .filter(r => r.temOs).sort((a, b) => b.fin - a.fin || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
+        prod.forEach((r, i) => { r.pos = i && r.fin === prod[i - 1].fin ? prod[i - 1].pos : i + 1; });   // empate = mesma posição
+        // por cidade (só com "Todas as cidades"): mesmo cálculo que se a cidade fosse escolhida no filtro
+        const porCid = new Map();
+        if (!op.cidade) tecs.forEach(x => {
+            const cs = new Map();
+            x.blocos.forEach(b => {
+                const ks = b.info.cidade ? [[norm(b.info.cidade), b.info.cidade]] : cidadesDe(x).map(c => [norm(c), nomeBonito(c)]);
+                ks.forEach(([k, nome]) => { if (!cs.has(k)) cs.set(k, { nome, bl: [] }); cs.get(k).bl.push(b); });
+            });
+            cs.forEach(({ nome, bl }, k) => {
+                if (!bl.some(b => b.tipo === "os")) return;
+                const c = porCid.get(k) || porCid.set(k, { nome, tecs: 0, fin: 0 }).get(k);
+                c.tecs++; c.fin += finOs(bl);
+            });
+        });
+        const cidLista = [...porCid.values()].map(c => ({ ...c, med: c.fin / c.tecs })).sort((a, b) => b.med - a.med || a.nome.localeCompare(b.nome, "pt-BR"));
+        const htmlCid = cidLista.length > 1 ? `<div class="op-prod-cid"><span class="acp-suave">Média por cidade:</span>${cidLista.map(c =>
+            `<button type="button" data-op-cid="${esc(c.nome)}" title="${c.tecs} técnico${c.tecs === 1 ? "" : "s"} com OS · ${c.fin} finalizadas — clique para filtrar a cidade"><b>${esc(c.nome)}</b> ${c.med.toFixed(1).replace(".", ",")} <small>(${c.fin}/${c.tecs})</small></button>`).join("")}</div>` : "";
+        const finTot = prod.reduce((s, r) => s + r.fin, 0);
+        const med = prod.length ? finTot / prod.length : 0, maxFin = Math.max(1, ...prod.map(r => r.fin));
+        const medTxt = med.toFixed(1).replace(".", ",");
+        const acima = prod.filter(r => r.fin > med + 0.05).length, abaixo = prod.filter(r => r.fin < med - 0.05).length;
+        const htmlProd = `<div class="acp-card" id="opProd">
+            <div class="op-lista-topo">
+              <b>Produtividade de hoje</b>
+              <span class="acp-suave">${prod.length} técnico${prod.length === 1 ? "" : "s"} com OS · <b>${finTot}</b> finalizadas · média <b>${medTxt}</b> por técnico · ${acima} acima e ${abaixo} abaixo da média</span>
+            </div>
+            ${htmlCid}
+            <div class="op-prod">${prod.map(r => {
+                const dif = r.fin - med, cls = dif > 0.05 ? "acima" : dif < -0.05 ? "abaixo" : "na";
+                return `<button type="button" class="op-prod-l ${op.tec === r.x.chave ? "on" : ""}" data-op-tec="${esc(r.x.chave)}" title="Ver as OS deste técnico na lista completa">
+                  <span class="op-prod-pos">${r.pos}º</span>
+                  <span class="op-prod-nome"><b>${esc(r.x.nome)}</b><small>${esc([r.x.grupo, r.x.cidade, r.x.dupla ? `dupla ${curto(r.x.dupla)}` : ""].filter(Boolean).join(" · "))}</small></span>
+                  <span class="op-prod-barra"><i class="${cls}" style="width:${r.fin / maxFin * 100}%"></i><em style="left:${med / maxFin * 100}%" title="média ${medTxt}"></em></span>
+                  <span class="op-prod-n"><b>${r.fin}</b></span>
+                  <span class="op-prod-dif ${cls}">${cls === "na" ? "na média" : `${dif > 0 ? "+" : "−"}${Math.abs(dif).toFixed(1).replace(".", ",")}`}</span>
+                </button>`;
+            }).join("") || `<p class="acp-suave">Nenhum técnico com OS hoje neste recorte.</p>`}</div>
+            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem">OS finalizadas hoje (timeline do IXC), no recorte de cidade/grupo/assunto acima; OS finalizada 2 vezes no dia conta 1. Média = finalizadas ÷ técnicos que tiveram OS hoje (quem anda de dupla sem OS no nome não entra). A linha vertical é a média; verde = acima, vermelho = abaixo. Clique no técnico para ver as OS dele na lista abaixo.</p>
+          </div>`;
+
         // lista completa
         const bq = norm(op.busca);
         const base = tecs.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
@@ -1270,6 +1340,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             ${kpi("Sem movimento", semMov, semMov ? "alerta" : "", "Técnicos dos grupos sem nenhuma OS iniciada hoje")}
           </div>
           ${gruposVis.map(htmlGrupo).join("") || `<div class="acp-card acp-vazio">Nenhum técnico nesta cidade/grupo.</div>`}
+          ${htmlProd}
           ${htmlLista}`;
         opLigar(alvo);
     }
@@ -1279,6 +1350,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         on("[data-op-cidade]", "change", e => { op.cidade = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-grupo]", "change", e => { op.grupo = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-assunto]", "change", e => { op.assunto = e.target.value; op.tec = ""; opRender(); });
+        on("[data-op-cid]", "click", e => { op.cidade = e.currentTarget.dataset.opCid; op.tec = ""; opRender(); });
         on("[data-op-sit]", "click", e => { op.sit = e.currentTarget.dataset.opSit; opRender(); });
         on("[data-op-diag]", "change", e => { op.diag = e.target.value; opRender(); });
         on("[data-op-tec]", "click", e => {
