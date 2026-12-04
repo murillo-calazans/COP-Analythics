@@ -670,7 +670,7 @@
               <p class="acp-suave"><b>Produtividade de hoje</b> (aba Operação hoje) — um nome por linha, como está no IXC. Mesma regra dos relatórios do Cláudio; se mudar aqui, avise para mudar no bot também.</p>
               <div class="acp-grid">
                 <label>Pessoal do COP (fica fora de tudo)<textarea data-f="cop" rows="6">${v("cop")}</textarea></label>
-                <label>Supervisores (fora do ranking e da média; linha à parte)<textarea data-f="supervisores" rows="6">${v("supervisores")}</textarea></label>
+                <label>Supervisores e encarregados (fora do ranking e da média; bloco à parte)<textarea data-f="supervisores" rows="6">${v("supervisores")}</textarea></label>
                 <label>Terceiro sem sufixo no IXC (<code>Nome | Equipe</code>)<textarea data-f="terceiros" rows="6">${v("terceiros")}</textarea></label>
               </div>
             </fieldset>`; })()}
@@ -1198,28 +1198,39 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     const PROD_PADRAO = {
         cop: ["Gilcimar de Aguiar Coracao", "Murillo Leopoldino Calazans", "Gilberto Torres Serpa", "Gilberto Goncalves da Silva",
             "Leticia Alves de Oliveira Barroso", "Rayane Freire do Nascimento", "Rafael Duarte Ouverney", "Guilherme Abner de Morais Mello", "Joao Carlos Gomes Damaceno"],
-        supervisores: ["Saulo da Rocha Yassaka", "Bruce Mello Martins", "Leonardo Rosa Nogueira", "Thiago do Nascimento Herdy de Souza", "Denis Barbosa dos Santos", "Carlos Alberto Reis de Oliveira"],
+        supervisores: ["Saulo da Rocha Yassaka", "Bruce Mello Martins", "Leonardo Rosa Nogueira", "Thiago do Nascimento Herdy de Souza", "Denis Barbosa dos Santos", "Carlos Alberto Reis de Oliveira",
+            "Kevin Luis Fernandes", "Luan Knupp Leopoldino"],   // Kevin = encarregado; Luan Knupp (Luan Batista Souza é do escritório)
         terceiros: ["Kelve Fernandes | Technomais"]      // terceiro cadastrado no IXC sem o sufixo da equipe
     };
     const PROD_SETOR_CAMPO = /^(tecnico manutencao|tecnico instalacao|recolhimento interno)$/;
     const PROD_SETOR_INFRA = /^tecnico infraestrutura amo$/;
-    const PROD_CAMPO = /INSTALA[ÇC][ÃA]O NOVO CLIENTE|^SEM CONEX|^VERIFICAR CONEX|RECOLHIMENTO DE EQUIP|RETIRADA DE EQUIP|^TRANSFER[ÊE]NCIA DE ENDERE|^TROCA DE EQUIPAMENTO|^TROCA DE COMODO|VISITA T[ÉE]CNICA|TELEFONIA VOIP|ADICIONAR REPETIDOR - COMODATO|MUDAN[ÇC]A DE TECNOLOGIA/i;
+    const PROD_CAMPO = /INSTALA[ÇC][ÃA]O NOVO CLIENTE|^SEM CONEX|^VERIFICAR CONEX|RECOLHIMENTO DE EQUIP|RETIRADA DE EQUIP|^TRANSFER[ÊE]NCIA DE ENDERE|^TROCA DE EQUIPAMENTO|^TROCA DE COMODO|VISITA T[ÉE]CNICA|TELEFONIA VOIP|ADICIONAR REPETIDOR - COMODATO|MUDAN[ÇC]A DE TECNOLOGIA|^REPARO P[ÓO]S/i;   // igual ao CAMPO do montar.js (04/12: reparo pós = garantia, é campo)
     const PROD_ROTA = /ROTA ALARMADA/i;
+    const NOME_SUP = "Supervisores e encarregados";
     const prodListas = () => {
         const c = (est.cfg && est.cfg.produtividade) || {}, l = k => Array.isArray(c[k]) ? c[k] : PROD_PADRAO[k];
         return { cop: new Set(l("cop").map(semSufixo)), sup: new Set(l("supervisores").map(semSufixo)),
             terc: new Set(l("terceiros").map(x => semSufixo(String(x).split("|")[0]))) };
     };
     const ehTerceiraNome = n => /-\s*(veloz|azul|\w*mais)\s*$/i.test(norm(n)) || /^\s*\d+\s*-/.test(String(n || ""));
-    // separa os blocos do recorte em campo (ranking/média), infra, supervisores e rompimentos
+    // 04/12 (usuário: "a regra tem que ser a mesma para tudo"): vale para as tabelas por grupo, "Fora dos grupos",
+    // os indicadores do topo, o ranking e a lista completa da aba Operação hoje. Terceiras: mesmo filtro de assunto de campo
+    // (o setor delas é a filial, então não entra a regra de setor). OS finalizada 2 vezes pelo mesmo técnico no dia vale 1.
+    const soUltimaFin = blocos => {
+        const ult = new Map();
+        blocos.forEach(b => { if (b.sit === "fin" || b.sit === "fin-over") { const u = ult.get(String(b.id)); if (!u || (b.fim || b.ini) >= (u.fim || u.ini)) ult.set(String(b.id), b); } });
+        return blocos.filter(b => !(b.sit === "fin" || b.sit === "fin-over") || ult.get(String(b.id)) === b);
+    };
+    // separa os blocos do recorte em campo (tabelas/ranking/média), infra, supervisores e rompimentos
     function opProdClassifica(tecs) {
-        const L = prodListas(), campo = [], infra = [], sup = [], romp = new Map();
+        const L = prodListas(), campo = [], infra = [], sup = [], romp = new Map(), excl = new Set();
         let semSetor = 0;
         for (const x of tecs) {
             const nomes = (x.nomes || []).map(semSufixo);
-            if (nomes.some(n => L.cop.has(n))) continue;                         // pessoal do COP: fora de tudo
+            if (nomes.some(n => L.cop.has(n))) { excl.add(x.chave); continue; }   // pessoal do COP: fora de tudo
             const terceira = nomes.some(n => L.terc.has(n)) || (x.nomes || []).some(ehTerceiraNome) || (x.t && ehTerceiraNome(x.t.nome));
             const superv = !terceira && nomes.some(n => L.sup.has(n));
+            if (superv) excl.add(x.chave);
             const setorDe = b => norm(b.info.setor);
             // OS sem setor (a timeline ainda não traz): se o técnico tem outra OS hoje do setor de infra, vai para infra
             const tecInfra = x.blocos.some(b => PROD_SETOR_INFRA.test(setorDe(b)));
@@ -1228,7 +1239,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                 const a = assuntoDoBloco(b), st = setorDe(b);
                 if (/RECOLHIMENTO DE EQUIP/i.test(a) || st === "recolhimento terceirizado") continue;
                 if (PROD_ROTA.test(a)) { if (!romp.has(String(b.id)) || b.tipo === "os") romp.set(String(b.id), { x, b }); continue; }
-                if (terceira) { c.push(b); continue; }
+                if (terceira) { if (PROD_SETOR_INFRA.test(st)) i.push(b); else if (PROD_CAMPO.test(a)) c.push(b); continue; }
                 const ehInfra = PROD_SETOR_INFRA.test(st) || (!st && tecInfra && !PROD_CAMPO.test(a));
                 const setorCampo = PROD_SETOR_CAMPO.test(st);
                 if (superv) { if (ehInfra || ((setorCampo || !st) && PROD_CAMPO.test(a))) s.push(b); continue; }
@@ -1238,11 +1249,11 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                 if (!st) semSetor++;
                 c.push(b);
             }
-            if (c.some(b => b.tipo === "os")) campo.push({ x, blocos: c });
-            if (i.length) infra.push({ x, blocos: i });
-            if (s.length) sup.push({ x, blocos: s });
+            if (c.length) campo.push({ x, blocos: soUltimaFin(c) });
+            if (i.length) infra.push({ x, blocos: soUltimaFin(i) });
+            if (s.length) sup.push({ x, blocos: soUltimaFin(s) });
         }
-        return { campo, infra, sup, romp: [...romp.values()], semSetor };
+        return { campo, infra, sup, romp: [...romp.values()], excl, semSetor };
     }
 
     function opRender() {
@@ -1252,7 +1263,13 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         if (!est.tl || (!est.tl.dados && !est.tl.erro)) { alvo.innerHTML = `<div class="acp-card acp-vazio">Montando a operação de hoje…</div>`; return; }
         if (!est.tl.dados) { alvo.innerHTML = `<div class="acp-card acp-vazio">Não consegui ler a timeline do dia: ${esc(est.tl.erro)} <button type="button" class="acp-btn" data-op-recarregar>Tentar de novo</button></div>`; opLigar(alvo); return; }
 
-        const todos = opModelo(), cidades = opCidades(todos), tecs = opRecorte(todos), assuntosOpc = opAssuntos(todos);
+        const todos = opModelo(), cidades = opCidades(todos), recorte = opRecorte(todos), assuntosOpc = opAssuntos(todos);
+        // 04/12: mesma regra do bot em toda a aba — tabelas, topo, ranking e lista só com OS de campo (opProdClassifica);
+        // técnico do grupo sem nenhuma OS hoje continua (sem movimento); COP e supervisores saem
+        const cls_ = opProdClassifica(recorte);
+        const campoPor = new Map(cls_.campo.map(r => [r.x.chave, r.blocos]));
+        const tecs = recorte.filter(x => campoPor.has(x.chave) || (x.gi >= 0 && !x.blocos.length && !cls_.excl.has(x.chave)))
+            .map(x => ({ ...x, blocos: campoPor.get(x.chave) || [] }));
         const k = opConta(tecs.flatMap(x => x.blocos));
         const comOs = tecs.filter(x => x.blocos.some(b => b.tipo === "os")).length;
         const semMov = tecs.filter(x => x.gi >= 0 && !x.blocos.some(b => b.tipo === "os")).length;
@@ -1301,8 +1318,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const finIds = blocos => new Set(blocos.filter(b => b.sit === "fin" || b.sit === "fin-over").map(b => String(b.id)));
         const finOs = blocos => finIds(blocos).size;
         const abertasOs = blocos => { const f = finIds(blocos); return new Set(blocos.filter(b => !f.has(String(b.id))).map(b => String(b.id))).size; };
-        const cls_ = opProdClassifica(tecs);
-        const prod = cls_.campo.map(r => ({ x: r.x, fin: finOs(r.blocos) }))
+        const prod = tecs.filter(x => x.blocos.some(b => b.tipo === "os")).map(x => ({ x, fin: finOs(x.blocos) }))
             .sort((a, b) => b.fin - a.fin || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
         prod.forEach((r, i) => { r.pos = i && r.fin === prod[i - 1].fin ? prod[i - 1].pos : i + 1; });   // empate = mesma posição
         const finTot = prod.reduce((s, r) => s + r.fin, 0);
@@ -1316,7 +1332,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const somaFin = L => L.reduce((s, r) => s + finOs(r.blocos), 0);
         const htmlInfra = cls_.infra.length ? `<div class="op-prod-bloco"><b>Infraestrutura de Rede</b> <span class="acp-suave">${plural(cls_.infra.length, "técnico", "técnicos")} · ${somaFin(cls_.infra)} finalizadas · fora da média</span>
             <ul>${cls_.infra.sort((p, q) => finOs(q.blocos) - finOs(p.blocos) || p.x.nome.localeCompare(q.x.nome, "pt-BR")).map(r => `<li>${linhaExtra(r)}</li>`).join("")}</ul></div>` : "";
-        const htmlSup = cls_.sup.length ? `<div class="op-prod-bloco"><b>Supervisores</b> <span class="acp-suave">fora do ranking e da média</span>
+        const htmlSup = cls_.sup.length ? `<div class="op-prod-bloco"><b>${NOME_SUP}</b> <span class="acp-suave">fora do ranking e da média</span>
             <ul class="op-prod-inline">${cls_.sup.sort((p, q) => finOs(q.blocos) - finOs(p.blocos) || p.x.nome.localeCompare(q.x.nome, "pt-BR")).map(r => `<li>${linhaExtra(r)}</li>`).join("")}</ul></div>` : "";
         const rFin = cls_.romp.filter(({ b }) => b.sit === "fin" || b.sit === "fin-over").length;
         const htmlRomp = cls_.romp.length ? `<div class="op-prod-bloco"><b>Rompimentos (rota alarmada)</b> <span class="acp-suave">${plural(cls_.romp.length, "OS", "OS")} · ${rFin} finalizada${rFin === 1 ? "" : "s"} · ${cls_.romp.length - rFin} em aberto · fora da média</span>
@@ -1337,12 +1353,16 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                 </button>`;
             }).join("") || `<p class="acp-suave">Nenhum técnico com OS de campo hoje neste recorte.</p>`}</div>
             ${htmlInfra}${htmlRomp}${htmlSup}
-            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem">OS finalizadas hoje (timeline do IXC), no recorte de cidade/grupo/assunto acima; OS finalizada 2 vezes no dia conta 1. Mesma regra dos relatórios do Cláudio: equipe interna só com OS dos setores Técnico Manutenção, Técnico Instalação e Recolhimento interno com assunto de campo (retenção, faturamento, suporte, B2B/K2, Infovias ficam fora); pessoal do COP fora; terceiras como estão. Infraestrutura de Rede, rompimentos (rota alarmada) e supervisores ficam fora do ranking e da média. Média = finalizadas ÷ técnicos com OS de campo hoje — cada técnico conta uma vez e todos são comparados com essa média. A linha vertical é a média; verde = acima, vermelho = abaixo. Clique no técnico para ver as OS dele na lista abaixo.${cls_.semSetor ? ` <span title="A timeline do IXC ainda não traz o setor das OS finalizadas; essas foram classificadas pelo assunto.">${plural(cls_.semSetor, "OS da equipe interna sem setor na timeline foi classificada", "OS da equipe interna sem setor na timeline foram classificadas")} pelo assunto.</span>` : ""}</p>
+            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem">OS finalizadas hoje (timeline do IXC), no recorte de cidade/grupo/assunto acima; OS finalizada 2 vezes no dia conta 1. Mesma regra dos relatórios do Cláudio: equipe interna só com OS dos setores Técnico Manutenção, Técnico Instalação e Recolhimento interno com assunto de campo (retenção, faturamento, suporte, B2B/K2, Infovias ficam fora); terceiras com o mesmo filtro de assunto de campo; pessoal do COP fora. Infraestrutura de Rede, rompimentos (rota alarmada) e supervisores/encarregados ficam fora do ranking e da média. A mesma regra vale para as tabelas por grupo e os números do topo. Média = finalizadas ÷ técnicos com OS de campo hoje — cada técnico conta uma vez e todos são comparados com essa média. A linha vertical é a média; verde = acima, vermelho = abaixo. Clique no técnico para ver as OS dele na lista abaixo.${cls_.semSetor ? ` <span title="A timeline do IXC ainda não traz o setor das OS finalizadas; essas foram classificadas pelo assunto.">${plural(cls_.semSetor, "OS da equipe interna sem setor na timeline foi classificada", "OS da equipe interna sem setor na timeline foram classificadas")} pelo assunto.</span>` : ""}</p>
           </div>`;
 
         // lista completa
         const bq = norm(op.busca);
-        const base = tecs.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
+        // lista: OS de campo + as dos blocos à parte (infra, rompimentos, supervisores), com o bloco no lugar do grupo
+        const extraLista = (L, grupo) => L.map(r => ({ ...r.x, grupo, blocos: r.blocos }));
+        const rompPor = new Map(); cls_.romp.forEach(({ x, b }) => { const r = rompPor.get(x.chave) || rompPor.set(x.chave, { x, blocos: [] }).get(x.chave); r.blocos.push(b); });
+        const tecsLista = [...tecs, ...extraLista(cls_.infra, "Infraestrutura de Rede"), ...extraLista([...rompPor.values()], "Rompimentos"), ...extraLista(cls_.sup, NOME_SUP)];
+        const base = tecsLista.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
             .filter(({ x, b }) => passaSit(b.sit) && (!bq || norm(`${b.id} ${b.info.cliente} ${b.info.bairro} ${b.info.assunto} ${b.info.diag} ${x.nome}`).includes(bq)));
         // 03/12: filtro de diagnóstico (opções = diagnósticos da lista já filtrada pelos outros campos)
         const diags = new Map(); let semDiag = 0;
@@ -1351,7 +1371,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const lista = base.filter(({ b }) => passaDiag(b)).sort((p, q) => p.b.ini - q.b.ini);
         const selDiag = `<select class="acp-sel" data-op-diag aria-label="Diagnóstico"><option value="">Todos os diagnósticos</option>${[...diags].sort((p, q) => p[1].nome.localeCompare(q[1].nome, "pt-BR"))
             .map(([k, d]) => `<option value="${esc(k)}" ${op.diag === k ? "selected" : ""}>${esc(d.nome)} (${d.n})</option>`).join("")}${semDiag ? `<option value="${SEM_DIAG}" ${op.diag === SEM_DIAG ? "selected" : ""}>Sem diagnóstico (${semDiag})</option>` : ""}</select>`;
-        const tecSel = op.tec && tecs.find(x => x.chave === op.tec);
+        const tecSel = op.tec && tecsLista.find(x => x.chave === op.tec);
         op.ultimaLista = lista;
         const htmlLista = `<div class="acp-card" id="opLista">
             <div class="op-lista-topo">
@@ -1408,6 +1428,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             ${kpi("Em campo agora", k.exec + k.desloc, "", `${k.exec} em execução · ${k.desloc} em deslocamento`)}
             ${kpi("Não concluídas", k.interr, k.interr ? "aviso" : "", "Visitas que terminaram sem fechar (reagendada, encaminhada ou outro técnico assumiu)")}
             ${kpi("Faltam", k.prev + k.atras, "", `${k.prev} previstas · ${k.atras} atrasadas (a agenda passou e não começou)`)}
+            ${kpi("Fora da média", cls_.infra.length + cls_.sup.length + cls_.romp.length, "", `Infraestrutura de Rede: ${cls_.infra.length} técnico(s) · Rompimentos: ${cls_.romp.length} OS · ${NOME_SUP}: ${cls_.sup.length} — veja abaixo da Produtividade de hoje`)}
             ${kpi("Sem movimento", semMov, semMov ? "alerta" : "", "Técnicos dos grupos sem nenhuma OS iniciada hoje")}
           </div>
           ${gruposVis.map(htmlGrupo).join("") || `<div class="acp-card acp-vazio">Nenhum técnico nesta cidade/grupo.</div>`}
