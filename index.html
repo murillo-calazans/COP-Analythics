@@ -94,6 +94,10 @@
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
                 Tarefas
             </button>
+            <button data-secao="folha-ponto" hidden>
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg>
+                Folha de ponto
+            </button>
 
 
 
@@ -400,6 +404,17 @@
     </section>
 
     <!-- COP > Tarefas (js/ui/tarefas.js, tabela tarefas): admin/editor designam, cada colaborador vê e marca as suas. -->
+    <!-- COP > Folha de ponto (06/12): folha-ponto.html num iframe (js/ui/navegacao.js abrirFolhaPonto); só admin e colaboradores do COP marcados. -->
+    <section id="secao-folha-ponto" class="secao">
+        <div class="dashboard-cabecalho">
+            <div>
+                <h2>Folha de ponto</h2>
+                <p>A folha do mês sai no dia 22 e precisa estar assinada até o dia 05 do mês seguinte</p>
+            </div>
+        </div>
+        <iframe id="folhaPontoFrame" title="Folha de ponto" style="width:100%;height:600px;border:0;display:block"></iframe>
+    </section>
+
     <section id="secao-tarefas" class="secao">
         <div class="dashboard-cabecalho">
             <div>
@@ -761,10 +776,10 @@
 <script src="js/services/relatorios.js"></script>
 
 <script src="js/ui/menulateral.js"></script>
-<script src="js/ui/navegacao.js?v=2"></script>
+<script src="js/ui/navegacao.js?v=3"></script>
 <script src="js/ui/menuroda.js"></script>
 <script src="js/ui/buscanav.js"></script>
-<script src="js/ui/login.js"></script>
+<script src="js/ui/login.js?v=2"></script>
 <script src="js/ui/tema.js"></script>
 <script src="js/ui/graficos.js"></script>
 <script src="js/ui/alertas.js"></script>

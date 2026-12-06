@@ -3,6 +3,7 @@ const MODULO_DA_SECAO = {
     "acompanhamento-cop": "cop",
     "operacao-hoje": "cop",
     "tarefas": "cop",
+    "folha-ponto": "cop",   // 06/12: folha-ponto.html num iframe — só admin e colaboradores do COP marcados (folha_ponto_colaboradores)
     "clientes-cto": "clientes",
     "alertas": "clientes",
     "ctos-lacres": "clientes",
@@ -22,6 +23,7 @@ const SECOES_SEMPRE_LIBERADAS = ["inicio", "usuarios", "configuracoes"];
 
 function podeVerSecao(nome) {
     if (SECOES_SEMPRE_LIBERADAS.includes(nome)) return true;
+    if (nome === "folha-ponto") return (typeof ehAdmin === "function" && ehAdmin()) || APP.folhaPontoColab === true;
     const abas = APP.usuario?.abasVisiveis;
     if (!abas || (typeof ehAdmin === "function" && ehAdmin())) return true;
     // OS agendadas saiu de dentro da Agenda do dia (23/11): quem vê a agenda vê as agendadas
@@ -124,6 +126,7 @@ function mostrarSecao(nome) {
     if (nome === "acompanhamento-cop" && typeof renderizarAcompanhamentoCop === "function") renderizarAcompanhamentoCop();
     if (nome === "operacao-hoje" && typeof renderizarOperacaoHoje === "function") renderizarOperacaoHoje();
     if (nome === "tarefas" && typeof renderizarTarefas === "function") renderizarTarefas();
+    if (nome === "folha-ponto") abrirFolhaPonto();
     if (nome === "agenda-agendadas" && typeof carregarAgendaAgendadas === "function") carregarAgendaAgendadas();
     if (nome === "agenda-preagendamento" && typeof renderizarPreAgendamento === "function") renderizarPreAgendamento();
     if (nome === "agenda-hoje") {
@@ -138,3 +141,30 @@ function mostrarSecao(nome) {
         if (typeof renderizarAcessoUsuarios === "function") renderizarAcessoUsuarios();
     }
 }
+
+// ---------- Folha de ponto (06/12/2026) ----------
+// A tela é a folha-ponto.html (mesmo login, mesma origem) dentro de um iframe; ela avisa a altura por postMessage.
+// A aba só aparece para o admin e para quem está marcado em folha_ponto_colaboradores (1 consulta pequena ao entrar).
+async function verificarFolhaPonto() {
+    APP.folhaPontoColab = false;
+    if (!APP.usuario || (typeof ehAdmin === "function" && ehAdmin())) { atualizarMenuDoModulo(secaoAtiva()); return; }
+    try {
+        const { data, error } = await supabaseClient.from("folha_ponto_colaboradores")
+            .select("ativo").eq("usuario", APP.usuario.id).maybeSingle();
+        APP.folhaPontoColab = !error && !!(data && data.ativo);
+    } catch { APP.folhaPontoColab = false; }
+    atualizarMenuDoModulo(secaoAtiva());
+}
+
+function abrirFolhaPonto() {
+    const f = document.getElementById("folhaPontoFrame");
+    if (!f) return;
+    if (!f.getAttribute("src")) f.setAttribute("src", "folha-ponto.html?v=1");
+    else try { f.contentWindow.location.reload(); } catch { f.setAttribute("src", "folha-ponto.html?v=1"); }
+}
+
+window.addEventListener("message", e => {
+    if (e.origin !== location.origin || !e.data || typeof e.data.folhaPontoAltura !== "number") return;
+    const f = document.getElementById("folhaPontoFrame");
+    if (f) f.style.height = `${Math.max(400, Math.min(e.data.folhaPontoAltura + 24, 20000))}px`;
+});

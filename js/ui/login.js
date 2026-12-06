@@ -71,6 +71,7 @@ function mostrarAppAutenticado() {
 
     aplicarGateDePapel();
     if (typeof atualizarMenuLateralAdmin === "function") atualizarMenuLateralAdmin();
+    if (typeof verificarFolhaPonto === "function") verificarFolhaPonto();   // aba COP > Folha de ponto (só colaboradores do COP)
 
     if (typeof renderizarNotificacoes === "function") {
         const adiar = window.requestIdleCallback || (fn => setTimeout(fn, 3500));
