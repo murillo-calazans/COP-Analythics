@@ -67,6 +67,12 @@ async function inicializarDadosAutenticado() {
     await ConfigRemota.carregarTudo();
     aplicarConfiguracoesLocais();
 
+    // 06/12 (bug "o grupo não aparece de imediato"): o Acompanhamento COP e a Operação hoje não usam as ordens do banco
+    // (leem os grupos + o arquivo do R2), mas só abriam depois da carga inteira das ordens — no 1º acesso (sem cache)
+    // a pessoa ficava no Início esperando. Agora abrem já; no fim da carga a tela só é redesenhada.
+    const secaoCedo = decodeURIComponent(location.hash.slice(1));
+    if (secaoCedo === "acompanhamento-cop" || secaoCedo === "operacao-hoje") abrirSecaoDoEndereco();
+
     const tinhaCache = await restaurarDoCacheLocal();
 
     if (!tinhaCache) mostrarCarregandoDados();

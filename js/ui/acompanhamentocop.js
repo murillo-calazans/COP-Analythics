@@ -249,16 +249,50 @@
     // grupo de quem está logado: pelo e-mail (se configurado) ou pelo NOME do login × responsável do grupo
     // (26/11: o usuário não vai cadastrar e-mails — "Letícia Barroso" bate com "LETÍCIA ALVES OLIVEIRA BARROSO":
     //  mesmo primeiro nome + o último nome do responsável aparece no nome do login)
-    function grupoDoUsuario() {
+    // 06/12 (bug "o grupo não aparece de imediato"): antes só valia o nome do perfil com 1º + último nome do responsável;
+    // login com nome curto ("Rayane"), sem nome no perfil ou e-mail genérico caía no 1º grupo / "Todos" e a pessoa
+    // tinha que escolher toda vez. Agora: e-mail → nome do perfil, nome de exibição e nome do e-mail (1º + último) →
+    // 1º nome que só um responsável tem → último grupo que a pessoa escolheu (guardado neste navegador).
+    function grupoPeloLogin() {
+        const gs = grupos();
         const email = norm(APP?.usuario?.email);
-        const porEmail = grupos().findIndex(g => (g.emails || []).some(e => norm(e) === email));
+        const porEmail = gs.findIndex(g => (g.emails || []).some(e => norm(e) === email));
         if (porEmail >= 0) return porEmail;
-        const nome = norm(APP?.usuario?.nome).split(/\s+/).filter(Boolean);
-        if (!nome.length) return -1;
-        return grupos().findIndex(g => {
-            const r = norm(g.responsavel).split(/\s+/).filter(Boolean);
-            return r.length > 0 && r[0] === nome[0] && (r.length === 1 || nome.slice(1).includes(r[r.length - 1]));
-        });
+        const doEmail = String(APP?.usuario?.email || "").split("@")[0].replace(/[._\-\d]+/g, " ");
+        const pref = typeof nomePreferido === "function" ? nomePreferido() : "";
+        const candidatos = [APP?.usuario?.nome, pref, doEmail].map(n => norm(n).split(/\s+/).filter(Boolean)).filter(n => n.length);
+        const resp = gs.map(g => norm(g.responsavel).split(/\s+/).filter(Boolean));
+        for (const nome of candidatos) {
+            const i = resp.findIndex(r => r.length > 0 && r[0] === nome[0] && (r.length === 1 || nome.slice(1).includes(r[r.length - 1])));
+            if (i >= 0) return i;
+        }
+        for (const nome of candidatos) {
+            const achou = resp.map((r, i) => (r[0] === nome[0] ? i : -1)).filter(i => i >= 0);
+            if (achou.length === 1) return achou[0];
+        }
+        return -1;
+    }
+    const chaveEscolha = () => `acp_grupo_${APP?.usuario?.id || ""}`;
+    function grupoEscolhido() {
+        try {
+            const nome = localStorage.getItem(chaveEscolha());
+            if (!nome) return null;
+            if (nome === "*") return podeVerTodos() ? TODOS : null;
+            const i = grupos().findIndex(g => g.nome === nome);
+            return i >= 0 ? i : null;
+        } catch { return null; }
+    }
+    function guardarEscolha(gi) {
+        try {
+            if (gi === TODOS) localStorage.setItem(chaveEscolha(), "*");
+            else if (grupos()[gi]) localStorage.setItem(chaveEscolha(), grupos()[gi].nome);
+        } catch { }
+    }
+    function grupoDoUsuario() {
+        const m = grupoPeloLogin();
+        if (m >= 0) return m;
+        const e = grupoEscolhido();
+        return e !== null && e >= 0 ? e : -1;
     }
     const podeEditar = () => typeof ehAdmin === "function" && ehAdmin();
     // 26/11: todo mundo vê todos os grupos (se alguém faltar, os colegas acham o técnico e o número);
@@ -267,6 +301,57 @@
     const podeVerTodos = () => typeof podeEditarOperacao === "function" && podeEditarOperacao();   // admin ou editor
     const ehTodos = () => est.grupo === TODOS && podeVerTodos();
 
+    // ---------- férias, folga e atestado da escala (06/12) ----------
+    // Murillo: "colaboradores de férias devem aparecer no acompanhamento do COP, você vê na planilha férias e folga".
+    // A planilha da escala já chega ao banco: o robô atualiza escala_tecnicos_dados 1x/dia (7h30) — FE = férias,
+    // FG/FR/DSR/BH… = folga, AT/FA = atestado. Aqui só lemos essa linha (1 leitura por dia por página; a aba Escala usa o mesmo cache).
+    const FORA_ROT = { ferias: "Férias", folga: "Folga", atestado: "Atestado" };
+    function carregarEscalaGrupo() {
+        if (typeof carregarEscalaTecnicos !== "function" || typeof EscalaDia === "undefined") return Promise.resolve();
+        const hoje = isoDia(new Date());
+        if (est.escDia === hoje) return est.escPromise || Promise.resolve();
+        const forcar = !!est.escDia;                       // virou o dia com a página aberta: lê de novo
+        est.escDia = hoje;
+        est.escPromise = carregarEscalaTecnicos(forcar)
+            .then(t => { est.escTechs = Array.isArray(t) ? t : []; est.escSit = null; })
+            .catch(e => { console.warn("Acompanhamento COP / escala:", e.message || e); })
+            .finally(() => { est.escPromise = null; });
+        return est.escPromise;
+    }
+    /** {situacao, rot, ate} se o técnico do grupo está de férias/folga/atestado no dia escolhido; senão null */
+    function foraDaEscala(t) {
+        if (!t || !est.escTechs || !est.escTechs.length) return null;
+        const dia = isoDia(diaAlvo());
+        if (!est.escSit || est.escSit.dia !== dia) {
+            const lista = [];
+            try {
+                for (const d of EscalaDia.montarDia(est.escTechs, diaAlvo())) {
+                    const sit = d.resumo && d.resumo.situacao;
+                    lista.push({ nome: d.tech.nome, sit: FORA_ROT[sit] ? sit : null,
+                        ate: sit === "ferias" && /^\d{4}-\d{2}-\d{2}/.test(d.tech.feriasFim || "") ? d.tech.feriasFim : "" });
+                }
+            } catch (e) { console.warn("Acompanhamento COP / escala do dia:", e.message || e); }
+            est.escSit = { dia, lista, porTec: new Map() };
+        }
+        const k = chaveTec(t);
+        if (!est.escSit.porTec.has(k)) {
+            const n = semSufixo(t.nome);
+            const achou = est.escSit.lista.find(x => semSufixo(x.nome) === n) || est.escSit.lista.find(x => mesmoNome(x.nome, t.nome));
+            est.escSit.porTec.set(k, achou && achou.sit ? { situacao: achou.sit, rot: FORA_ROT[achou.sit], ate: achou.ate } : null);
+        }
+        return est.escSit.porTec.get(k);
+    }
+    const rotFora = f => f ? `${f.rot}${f.ate ? ` até ${dBR(f.ate)}` : ""}` : "";
+    function htmlForaHoje(g) {
+        const fora = (g.tecnicos || []).map(t => ({ t, f: foraDaEscala(t) })).filter(x => x.f);
+        if (!fora.length) return "";
+        const bloco = sit => {
+            const xs = fora.filter(x => x.f.situacao === sit);
+            return xs.length ? `<span class="acp-fora-bloco"><span class="acp-fora-tag ${sit}">${FORA_ROT[sit]}</span> ${xs.map(x => `<b>${esc(curto(x.t.nome))}</b>${x.f.ate ? ` <span class="acp-suave">até ${dBR(x.f.ate)}</span>` : ""}`).join(", ")}</span>` : "";
+        };
+        return `<div class="acp-card acp-fora"><span class="acp-fora-tit">${est.diaOffset === 0 ? "Fora hoje" : "Fora neste dia"} <span class="acp-suave">(escala)</span></span>${bloco("ferias")}${bloco("folga")}${bloco("atestado")}</div>`;
+    }
+
     // ---------- tela ----------
     function render() {
         const alvo = $("acompCopConteudo");
@@ -274,8 +359,14 @@
         estilo();
         if (est.editando) { alvo.innerHTML = htmlEditor(); ligarEditor(alvo); return; }
         if (!grupos().length) { alvo.innerHTML = `<div class="acp-card acp-vazio">Nenhum grupo configurado ainda.${podeEditar() ? ` <button class="acp-btn" data-ac-editar>⚙ Configurar grupos</button>` : ""}</div>`; ligar(alvo); return; }
-        if (est.grupo === null || (!grupos()[est.grupo] && !ehTodos())) { const m = grupoDoUsuario(); est.grupo = m >= 0 ? m : podeVerTodos() ? TODOS : 0; }
+        // 06/12: outra pessoa entrou no mesmo navegador (sair/entrar sem recarregar) → volta a escolher pelo login dela
+        if (est.usuarioId !== (APP?.usuario?.id || "")) { est.usuarioId = APP?.usuario?.id || ""; est.grupo = null; est.tec = null; est.cidade = ""; }
+        if (est.grupo === null || (!grupos()[est.grupo] && !ehTodos())) {
+            const m = grupoPeloLogin(), e = m >= 0 ? null : grupoEscolhido();
+            est.grupo = m >= 0 ? m : e !== null ? e : podeVerTodos() ? TODOS : 0;
+        }
         if (!est.cache) { alvo.innerHTML = `<div class="acp-card acp-vazio">Carregando as OS…</div>`; return; }
+        if (est.escDia !== isoDia(new Date())) carregarEscalaGrupo().then(() => { if (est.escTechs && est.escTechs.length) render(); });
         if (est.obsDia !== isoDia(diaAlvo()) && !est.obsCarregando) {
             est.obsCarregando = true;
             carregarObs().finally(() => { est.obsCarregando = false; render(); });
@@ -286,11 +377,11 @@
         est.gVis = D.g;                      // a timeline desenha só os técnicos que sobraram no filtro
         const tecSel = est.tec;
         const filtraTec = arr => tecSel ? arr.filter(x => x.tec && String(x.tec.id || x.tec.nome) === tecSel) : arr;
-        const diag = `${est.cache.porOs.size} OS em aberto lidas · ${est.cache.reag.length} reagendamentos · login ${APP?.usuario?.email || "?"} (${APP?.usuario?.papel || "?"}) · grupo ${grupoDoUsuario() >= 0 ? grupos()[grupoDoUsuario()].nome : "nenhum pelo login"}`;
+        const diag = `${est.cache.porOs.size} OS em aberto lidas · ${est.cache.reag.length} reagendamentos · login ${APP?.usuario?.email || "?"} (${APP?.usuario?.papel || "?"}) · grupo ${grupoPeloLogin() >= 0 ? grupos()[grupoPeloLogin()].nome : grupoEscolhido() !== null && grupoEscolhido() >= 0 ? `${grupos()[grupoEscolhido()].nome} (escolhido neste navegador)` : "nenhum pelo login"}`;
         const corpo = est.aba === "timeline"
             ? `<div class="acp-principal">${htmlAbas(D, filtraTec)}</div>`
             : `<div class="acp-colunas">${htmlTecnicos(D)}<div class="acp-principal">${htmlAbas(D, filtraTec)}</div></div>`;
-        alvo.innerHTML = htmlTopo(D) + (est.cobAberto && podeVerTodos() ? htmlCob() : "") + htmlKpis(D) + corpo + `<p class="acp-diag">${esc(diag)}</p>`;
+        alvo.innerHTML = htmlTopo(D) + (est.cobAberto && podeVerTodos() ? htmlCob() : "") + htmlKpis(D) + htmlForaHoje(D.g) + corpo + `<p class="acp-diag">${esc(diag)}</p>`;
         ligar(alvo, D);
         if (est.aba === "timeline" && est.diaOffset === 0) {
             if (est.tl && est.tl.dados) desenharTimeline();
@@ -363,12 +454,13 @@
         const cont = (arr, t) => arr.filter(x => x.tec && x.tec === t).length;
         const linhas = (g.tecnicos || []).map(t => {
             const chave = String(t.id || t.nome);
+            const fora = foraDaEscala(t);
             const nAg = cont(agendadas, t), nRe = cont(reagendadas, t), campo = emCampo.find(x => x.tec === t);
             const fs = fones(t.telefone);
-            return `<li class="acp-tec ${est.tec === chave ? "on" : ""}">
+            return `<li class="acp-tec ${est.tec === chave ? "on" : ""} ${fora ? "fora" : ""}">
                 <button type="button" class="acp-tec-nome" data-ac-tec="${esc(chave)}" title="Filtrar as OS deste técnico">
                   <span class="acp-ponto ${campo ? "campo" : nAg ? "agenda" : ""}" title="${campo ? `Em ${esc(campo.status.toLowerCase())} na OS ${esc(campo.id)}` : ""}"></span>
-                  <b>${esc(curto(t.nome))}</b>${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
+                  <b>${esc(curto(t.nome))}</b>${fora ? ` <span class="acp-fora-tag ${fora.situacao}" title="Escala (planilha)">${esc(rotFora(fora))}</span>` : ""}${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
                   <span class="acp-suave">${esc([g.todos ? nomeGrupoDoTec(t) : "", t.cidade, t.equipe].filter(Boolean).join(" · "))}${t.dupla ? ` · dupla ${esc(curto(t.dupla))}` : ""}</span>
                 </button>
                 <span class="acp-tec-num">${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
@@ -617,7 +709,7 @@
         const on = (sel, ev, fn) => alvo.querySelectorAll(sel).forEach(b => b.addEventListener(ev, fn));
         on("[data-ac-dia]", "click", e => { est.diaOffset += Number(e.currentTarget.dataset.acDia); render(); });
         on("[data-ac-ir]", "click", e => { est.diaOffset = Number(e.currentTarget.dataset.acIr); render(); });
-        on("[data-ac-grupo]", "change", e => { est.grupo = Number(e.target.value); est.tec = null; render(); });
+        on("[data-ac-grupo]", "change", e => { est.grupo = Number(e.target.value); est.tec = null; guardarEscolha(est.grupo); render(); });
         on("[data-ac-cidade]", "change", e => { est.cidade = e.target.value; est.tec = null; render(); });
         on("[data-ac-tec]", "click", e => { const k = e.currentTarget.dataset.acTec; est.tec = !k || est.tec === k ? null : k; render(); });
         on("[data-ac-aba]", "click", e => { est.aba = e.currentTarget.dataset.acAba; render(); });
@@ -853,7 +945,13 @@
     }
 
     // ---------- carga ----------
-    async function carregarCfg() {
+    // 06/12: duas aberturas ao mesmo tempo (início do site + clique) liam os grupos 2 vezes
+    let cfgPromise = null;
+    function carregarCfg() {
+        if (!cfgPromise) cfgPromise = carregarCfgAgora().finally(() => { cfgPromise = null; });
+        return cfgPromise;
+    }
+    async function carregarCfgAgora() {
         const { data, error } = await supabaseClient.from("configuracoes_app").select("valor").eq("chave", CHAVE).maybeSingle();
         if (error) throw error;
         const ok = data && data.valor && Array.isArray(data.valor.grupos) && data.valor.grupos.length;
@@ -973,6 +1071,16 @@ html[data-tema="dark"] .acp-cob-tag{background:#2e1065;color:#ddd6fe}
 @media (prefers-color-scheme:dark){.acp-obs-tec,.acp-bloco-obs{background:#451a03;color:#fde68a;border-color:#92400e}}
 .acp-ponto{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--cor-borda);flex:none}
 .acp-ponto.campo{background:#d97706} .acp-ponto.agenda{background:var(--cor-primaria)}
+.acp-fora{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;padding:10px 14px;font-size:.88rem}
+.acp-fora-tit{font-weight:700}
+.acp-fora-bloco{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.acp-fora-tag{font-size:.72rem;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap;background:#e0f2fe;color:#0369a1}
+.acp-fora-tag.ferias{background:#fef3c7;color:#92400e}
+.acp-fora-tag.atestado{background:#fee2e2;color:#b91c1c}
+html[data-tema="dark"] .acp-fora-tag{background:#0c4a6e;color:#bae6fd}
+html[data-tema="dark"] .acp-fora-tag.ferias{background:#78350f;color:#fde68a}
+html[data-tema="dark"] .acp-fora-tag.atestado{background:#7f1d1d;color:#fecaca}
+.acp-tec.fora .acp-tec-nome b{opacity:.6}
 .acp-legenda{display:flex;gap:12px;margin-top:8px;font-size:.76rem;color:var(--cor-texto-suave)}
 .acp-legenda i{margin-right:4px}
 .acp-limpar{border:0;background:var(--cor-fundo-elevado,#eee);color:var(--cor-texto-suave);border-radius:999px;padding:2px 10px;font:inherit;font-size:.78rem;cursor:pointer}
