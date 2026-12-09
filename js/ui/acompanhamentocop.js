@@ -121,6 +121,29 @@
     // 30/11: coberturas de folga — num período, os técnicos de um grupo passam para outro grupo.
     // grupos() já devolve os grupos "do dia" (com os emprestados); o editor usa gruposBase().
     const gruposBase = () => (est.cfg && est.cfg.grupos) || [];
+    // 09/12 (Murillo: "mudar o nome para Fabio Bento"): nome mostrado no card ≠ nome usado para casar com o IXC/escala.
+    // t.nome continua o nome completo do IXC (vínculos por nome/ID não mudam); t.apelido = "Nome no card" (7ª coluna do ⚙ Grupos).
+    // Sem apelido: 1º + último nome; se isso repetir o de OUTRO técnico (Fabio Bento dos Santos × Fabio Santos), 1º + 2º nome.
+    let apCache = { cfg: null, cont: null };
+    function nomeTec(t) {
+        if (!t) return "";
+        if (t.apelido && String(t.apelido).trim()) return String(t.apelido).trim();
+        const c = curto(t.nome);
+        if (apCache.cfg !== est.cfg) {
+            const cont = new Map();
+            for (const x of gruposBase().flatMap(g => g.tecnicos || [])) {
+                const k = norm(x.apelido || curto(x.nome)), n = norm(x.nome);
+                if (!cont.has(k)) cont.set(k, new Set());
+                cont.get(k).add(n);
+            }
+            apCache = { cfg: est.cfg, cont };
+        }
+        const mesmos = apCache.cont.get(norm(c));
+        if (!mesmos || mesmos.size < 2) return c;
+        const p = String(t.nome || "").replace(/\s*-\s*(VELOZ|TECHNOMAIS|AZUL)\s*$/i, "").trim().split(/\s+/)
+            .filter((w, i) => i === 0 || !/^(de|da|do|das|dos|e)$/i.test(w));
+        return p.length > 2 ? `${p[0]} ${p[1]}` : c;
+    }
     let efCache = { cfg: null, k: "", v: [] };
     function gruposDoDia(dia) {
         const k = `${dia}|${est.cobVer || 0}`;
@@ -336,7 +359,8 @@
         const k = chaveTec(t);
         if (!est.escSit.porTec.has(k)) {
             const n = semSufixo(t.nome);
-            const achou = est.escSit.lista.find(x => semSufixo(x.nome) === n) || est.escSit.lista.find(x => mesmoNome(x.nome, t.nome));
+            const outros = new Set(gruposBase().flatMap(x => x.tecnicos || []).filter(o => semSufixo(o.nome) !== n).map(o => semSufixo(o.nome)));
+            const achou = est.escSit.lista.find(x => semSufixo(x.nome) === n) || est.escSit.lista.find(x => mesmoNome(x.nome, t.nome) && !outros.has(semSufixo(x.nome)));
             est.escSit.porTec.set(k, achou && achou.sit ? { situacao: achou.sit, rot: FORA_ROT[achou.sit], ate: achou.ate } : null);
         }
         return est.escSit.porTec.get(k);
@@ -347,7 +371,7 @@
         if (!fora.length) return "";
         const bloco = sit => {
             const xs = fora.filter(x => x.f.situacao === sit);
-            return xs.length ? `<span class="acp-fora-bloco"><span class="acp-fora-tag ${sit}">${FORA_ROT[sit]}</span> ${xs.map(x => `<b>${esc(curto(x.t.nome))}</b>${x.f.ate ? ` <span class="acp-suave">até ${dBR(x.f.ate)}</span>` : ""}`).join(", ")}</span>` : "";
+            return xs.length ? `<span class="acp-fora-bloco"><span class="acp-fora-tag ${sit}">${FORA_ROT[sit]}</span> ${xs.map(x => `<b>${esc(nomeTec(x.t))}</b>${x.f.ate ? ` <span class="acp-suave">até ${dBR(x.f.ate)}</span>` : ""}`).join(", ")}</span>` : "";
         };
         return `<div class="acp-card acp-fora"><span class="acp-fora-tit">${est.diaOffset === 0 ? "Fora hoje" : "Fora neste dia"} <span class="acp-suave">(escala)</span></span>${bloco("ferias")}${bloco("folga")}${bloco("atestado")}</div>`;
     }
@@ -460,7 +484,7 @@
             return `<li class="acp-tec ${est.tec === chave ? "on" : ""} ${fora ? "fora" : ""}">
                 <button type="button" class="acp-tec-nome" data-ac-tec="${esc(chave)}" title="Filtrar as OS deste técnico">
                   <span class="acp-ponto ${campo ? "campo" : nAg ? "agenda" : ""}" title="${campo ? `Em ${esc(campo.status.toLowerCase())} na OS ${esc(campo.id)}` : ""}"></span>
-                  <b>${esc(curto(t.nome))}</b>${fora ? ` <span class="acp-fora-tag ${fora.situacao}" title="Escala (planilha)">${esc(rotFora(fora))}</span>` : ""}${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
+                  <b>${esc(nomeTec(t))}</b>${fora ? ` <span class="acp-fora-tag ${fora.situacao}" title="Escala (planilha)">${esc(rotFora(fora))}</span>` : ""}${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
                   <span class="acp-suave">${esc([g.todos ? nomeGrupoDoTec(t) : "", t.cidade, t.equipe].filter(Boolean).join(" · "))}${t.dupla ? ` · dupla ${esc(curto(t.dupla))}` : ""}</span>
                 </button>
                 <span class="acp-tec-num">${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
@@ -469,7 +493,7 @@
               </li>`;
         }).join("");
         const todos = (g.tecnicos || []).filter(t => fones(t.telefone).length)
-            .map(t => `${curto(t.nome)}${t.cidade ? ` (${t.cidade})` : ""} - ${fones(t.telefone).map(foneFmt).join(" / ")}`).join("\n");
+            .map(t => `${nomeTec(t)}${t.cidade ? ` (${t.cidade})` : ""} - ${fones(t.telefone).map(foneFmt).join(" / ")}`).join("\n");
         return `<aside class="acp-card acp-tecs">
             <div class="acp-card-tit">Técnicos do grupo ${est.tec ? `<button type="button" class="acp-limpar" data-ac-tec="">× todos</button>` : ""}
               ${todos ? `<button type="button" class="acp-copiar acp-copiar-todos" data-ac-copiar="${esc(todos)}" title="Copia nome e número de todos, um por linha">Copiar todos os números</button>` : ""}</div>
@@ -574,7 +598,7 @@
             html += `</div>`;
             rows.forEach(({ t, blocos }, i) => {
                 const fx = tlFaixas(blocos), alt = Math.max(1, fx.n) * TL_ROW + 8, zebra = i % 2 ? " zebra" : "";
-                html += `<div class="tl-cell tl-name${zebra}${blocos.length ? "" : " semos"}" style="min-height:${alt}px"><span class="nm">${esc(curto(t.nome))}</span><span class="mt"><span>${esc([t.cidade, t.equipe].filter(Boolean).join(" · "))}</span></span></div>`;
+                html += `<div class="tl-cell tl-name${zebra}${blocos.length ? "" : " semos"}" style="min-height:${alt}px"><span class="nm">${esc(nomeTec(t))}</span><span class="mt"><span>${esc([t.cidade, t.equipe].filter(Boolean).join(" · "))}</span></span></div>`;
                 const semOs = t.dupla ? `sem OS no nome dele — anda com ${curto(t.dupla)}` : "sem OS hoje";
                 html += `<div class="tl-cell tl-lane${zebra}" style="min-height:${alt}px">${blocos.length ? "" : `<span class="tl-semos-chip">${esc(semOs)}</span>`}${blocos.map((b, k) => tlBlocoHtml(b, fx.de[k])).join("")}</div>`;
             });
@@ -626,7 +650,7 @@
         const blocos = new Map();
         for (const o of lista) {
             const k = o.grupoNome !== undefined   // visão "Todos os grupos"
-                ? (o.tec ? `${curto(o.tec.nome)} · ${o.grupoNome}` : o.dono === "setor" ? `${o.setor} (filial — sem técnico definido) · ${o.grupoNome}`
+                ? (o.tec ? `${nomeTec(o.tec)} · ${o.grupoNome}` : o.dono === "setor" ? `${o.setor} (filial — sem técnico definido) · ${o.grupoNome}`
                     : o.dono === "nenhum" ? `Sem grupo · ${o.cidade || "sem cidade"}` : `Sem técnico do grupo (pela cidade) · ${o.grupoNome}`)
                 : o.tec ? o.tec.nome : o.dono === "setor" ? `${o.setor} (filial — sem técnico definido)` : "Sem técnico do grupo (pela cidade)";
             (blocos.get(k) || blocos.set(k, []).get(k)).push(o);
@@ -665,7 +689,7 @@
                 <td class="acp-hora">${hora(r.data)}</td>
                 <td><a href="#" data-ac-os="${esc(r.os.id)}">${esc(r.os.id)}</a></td>
                 <td>${esc(r.os.cliente)}<div class="acp-suave">${esc([r.os.bairro, r.os.cidade].filter(Boolean).join(" · "))}</div></td>
-                <td>${esc(nomeBonito(r.quem) || "—")}${r.tec && norm(curto(r.tec.nome)) !== norm(curto(r.quem)) ? `<div class="acp-suave">técnico: ${esc(curto(r.tec.nome))}</div>` : ""}${r.grupoNome ? `<div class="acp-suave">${esc(r.grupoNome)}</div>` : ""}</td>
+                <td>${esc(nomeBonito(r.quem) || "—")}${r.tec && norm(curto(r.tec.nome)) !== norm(curto(r.quem)) ? `<div class="acp-suave">técnico: ${esc(nomeTec(r.tec))}</div>` : ""}${r.grupoNome ? `<div class="acp-suave">${esc(r.grupoNome)}</div>` : ""}</td>
                 <td class="acp-motivo">${(() => {
                     const resp = r.resposta.trim(), msg = r.msg.trim();
                     const resto = resp && norm(msg).startsWith(norm(resp)) ? msg.slice(resp.length).replace(/^[\s.\-–:]+/, "") : msg;
@@ -738,11 +762,11 @@
     }
 
     // ---------- edição dos grupos (admin) ----------
-    const linhaTec = t => [t.id, t.nome, t.cidade, t.equipe, t.telefone, t.dupla].map(v => String(v ?? "").replace(/\|/g, "/")).join(" | ");
+    const linhaTec = t => [t.id, t.nome, t.cidade, t.equipe, t.telefone, t.dupla, ...(t.apelido ? [t.apelido] : [])].map(v => String(v ?? "").replace(/\|/g, "/")).join(" | ");
     function htmlEditor() {
         return `<div class="acp-card acp-form">
             <p class="acp-suave">Um bloco por grupo. <b>Logins</b> = e-mails de quem entra no site e vê este grupo. <b>Setores</b> = OS desse setor são do grupo (terceiras). <b>Cidades</b> = OS da cidade sem técnico de nenhum grupo também aparecem.<br>
-            Técnicos: um por linha — <code>ID IXC | Nome | Cidade | Equipe | Telefone | Dupla</code>.</p>
+            Técnicos: um por linha — <code>ID IXC | Nome | Cidade | Equipe | Telefone | Dupla | Nome no card</code>. Nome = nome completo do IXC (é por ele que a OS, a timeline e a escala casam); <b>Nome no card</b> (opcional) = como o técnico aparece na tela.</p>
             ${gruposBase().map((g, i) => `<fieldset class="acp-gform" data-ac-g="${i}">
               <div class="acp-grid">
                 <label>Nome do grupo<input data-f="nome" value="${esc(g.nome)}"></label>
@@ -783,7 +807,7 @@
             return { nome: v("nome").trim() || "Grupo", responsavel: v("responsavel").trim(), turno: v("turno").trim(),
                 emails: lista(v("emails")).map(e => e.toLowerCase()), setores: lista(v("setores")), cidades: lista(v("cidades")),
                 tecnicos: v("tecnicos").split(/\r?\n/).map(l => l.split("|").map(x => x.trim())).filter(p => p[1] || p[0])
-                    .map(([id, nome, cidade, equipe, telefone, dupla]) => ({ id: (id || "").replace(/\D/g, ""), nome: nome || "", cidade: cidade || "", equipe: equipe || "", telefone: telefone || "", dupla: dupla || "" })) };
+                    .map(([id, nome, cidade, equipe, telefone, dupla, apelido]) => ({ id: (id || "").replace(/\D/g, ""), nome: nome || "", cidade: cidade || "", equipe: equipe || "", telefone: telefone || "", dupla: dupla || "", ...(apelido ? { apelido } : {}) })) };
         }) };
     }
     function ligarEditor(alvo) {
@@ -873,7 +897,7 @@
     function htmlAvisoCob(g) {
         if (!g || g.todos) return "";
         const p = [];
-        for (const c of g.cede || []) p.push(`<span class="acp-cob-aviso">⇄ ${c.todos ? "Os técnicos deste grupo estão" : `${c.tecs.length} técnico${c.tecs.length > 1 ? "s" : ""} (${esc(c.tecs.map(t => curto(t.nome)).join(", "))}) ${c.tecs.length > 1 ? "estão" : "está"}`} com o <b>${esc(c.para)}</b> neste dia${c.motivo ? ` — ${esc(c.motivo)}` : ""}</span>`);
+        for (const c of g.cede || []) p.push(`<span class="acp-cob-aviso">⇄ ${c.todos ? "Os técnicos deste grupo estão" : `${c.tecs.length} técnico${c.tecs.length > 1 ? "s" : ""} (${esc(c.tecs.map(t => nomeTec(t)).join(", "))}) ${c.tecs.length > 1 ? "estão" : "está"}`} com o <b>${esc(c.para)}</b> neste dia${c.motivo ? ` — ${esc(c.motivo)}` : ""}</span>`);
         for (const r of g.recebe || []) p.push(`<span class="acp-cob-aviso">⇄ Neste dia o grupo também cobre ${r.todos ? `o <b>${esc(r.de)}</b>` : `${r.tecs.length} técnico${r.tecs.length > 1 ? "s" : ""} do <b>${esc(r.de)}</b>`}${r.motivo ? ` — ${esc(r.motivo)}` : ""}</span>`);
         return p.join("");
     }
@@ -903,7 +927,7 @@
               <label class="lg">Motivo<input data-cob="motivo" maxlength="120" value="${esc(f.motivo)}" placeholder="Ex.: folga da Letícia"></label>
             </div>
             <div class="acp-cob-tecs"><span class="acp-suave">Técnicos (desmarque quem não vai):</span>
-              ${tecs.map(t => `<label><input type="checkbox" data-cob-tec value="${esc(chaveTec(t))}" ${marcado(t) ? "checked" : ""}> ${esc(curto(t.nome))}</label>`).join("") || `<span class="acp-suave">Grupo sem técnicos.</span>`}
+              ${tecs.map(t => `<label><input type="checkbox" data-cob-tec value="${esc(chaveTec(t))}" ${marcado(t) ? "checked" : ""}> ${esc(nomeTec(t))}</label>`).join("") || `<span class="acp-suave">Grupo sem técnicos.</span>`}
             </div>
             <div class="acp-acoes-form"><span class="acp-suave" data-cob-msg></span><span style="flex:1"></span>
               <button type="button" class="acp-btn" data-ac-cob>Fechar</button>
@@ -1240,7 +1264,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             const blocos = [];
             for (const lt of linhas) if (mesmoNome(lt.nome, t.nome) && (semSufixo(lt.nome) === semSufixo(t.nome) || !outros.has(semSufixo(lt.nome)))) { blocos.push(...lt.blocos); usadas.add(lt); }
             const nomes = [t.nome, ...linhas.filter(lt => usadas.has(lt) && mesmoNome(lt.nome, t.nome)).map(lt => lt.nome)];
-            tecs.push({ chave: `${gi}|${t.id || norm(t.nome)}`, nome: curto(t.nome), t, gi, grupo: g.nome, cidade: t.cidade || "", dupla: t.dupla || "", blocos, nomes });
+            tecs.push({ chave: `${gi}|${t.id || norm(t.nome)}`, nome: nomeTec(t), t, gi, grupo: g.nome, cidade: t.cidade || "", dupla: t.dupla || "", blocos, nomes });
         }
         // 03/12: a timeline separa o técnico por cidade da OS (uma linha por cidade); fora dos grupos
         // junta pelo nome, senão quem atende 2 cidades aparecia 2 vezes (e contava 2 técnicos na média)
