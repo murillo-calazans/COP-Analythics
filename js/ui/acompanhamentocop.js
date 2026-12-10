@@ -13,6 +13,9 @@
     const CHAVE = "acompanhamento_cop";
     const SETORES_FORA = new Set(["tecnico infraestrutura amo", "recolhimento terceirizado"]);   // não são dos técnicos do COP
     const EM_CAMPO = new Set(["deslocamento", "execucao"]);
+    // 10/12 (tarefa 98): OS do dia sem técnico identificado vão para um grupo próprio na Operação hoje
+    const SEMTEC = "Sem técnico", GI_SEMTEC = -2;
+    const LOCAL = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
 
     const est = { cfg: null, grupo: null, diaOffset: 0, tec: null, cache: null, editando: false, aviso: null, timer: null, tlTimer: null, aba: "agendadas", tl: null, tlTick: null, setorVisto: new Map() };
     const ATUALIZA_MS = 10 * 60000;    // OS em aberto (arquivo grande): de 10 em 10 min
@@ -92,7 +95,7 @@
             // não o técnico — ex.: OS 2058713 agendada p/ David Targino (129) e depois mensagem do Rafael (68) tirava do David
             const movTec = !/^1[56]$/.test(String(r.EVENTO ?? "").trim()) && !/registrou uma mensagem/i.test(hist)
                 && !/^altera[cç][aã]o de dados/i.test(String(r.MENSAGEM || "").trim());
-            const msg = { data: quando, status: String(r.STATUS || "").trim(), msg: String(r.MENSAGEM || "").trim(), hist, col, movTec,
+            const msg = { data: quando, agenda: dataBR(r.AGENDAMENTO), status: String(r.STATUS || "").trim(), msg: String(r.MENSAGEM || "").trim(), hist, col, movTec,
                 tarefa: String(r["PRAXIMA TAREFA"] || "").trim(), resposta: String(r["RESPOSTA PADRAO"] || "").trim() };
             o.msgs.push(msg);
             if (!o.setor && r.SETOR) o.setor = String(r.SETOR).trim();
@@ -110,6 +113,11 @@
         for (const o of porOs.values()) if (!o.tecId) {
             const m = o.msgs.filter(x => x.col && x.col !== "0" && x.data).sort((a, b) => b.data - a.data)[0];
             if (m) o.tecId = m.col;
+        }
+        // 10/12 (tarefa 98): agenda que a OS tinha ANTES do reagendamento — diz se ela estava na agenda de hoje
+        for (const r of reag) {
+            const antes = r.os.msgs.filter(m => m.data && m.data < r.data).sort((a, b) => b.data - a.data)[0];
+            r.agendaAntes = antes ? antes.agenda : null;
         }
         // 04/12: guarda o setor de cada OS vista em aberto — depois de finalizada ela sai do arquivo e a timeline não traz o setor
         for (const o of porOs.values()) if (o.setor) est.setorVisto.set(o.id, o.setor);
@@ -529,8 +537,15 @@
             const movs = [...j.movs].sort((a, b) => String(a.data).localeCompare(String(b.data)));
             const porOs = tlPorOs(movs);
             const ordensMap = new Map((j.ordens || []).map(o => [String(o.id), o]));
-            const previstas = tlAgendadasPrevistas(j.osHoje || [], new Set(porOs.keys()));
-            const dados = tlMontar(movs, ordensMap, previstas, []);
+            // 10/12 (tarefa 98, Murillo: "todas as ordens"): só sai das previstas a OS que já teve VISITA hoje —
+            // OS agendada hoje para hoje (evento "agendou") ou reagendada para mais tarde continua na agenda do técnico
+            const visitadas = new Set([...porOs].filter(([, o]) => o.visitas.length).map(([id]) => id));
+            const previstas = tlAgendadasPrevistas(j.osHoje || [], visitadas);
+            const prevSemTec = opPrevistasSemTec(j.osHoje || [], visitadas, new Set(previstas.map(p => String(p.id))));
+            // OS sem técnico (nem deslocamento, nem execução, nem colaborador da OS) não somem: vão para a linha "Sem técnico"
+            const ordensTl = new Map(ordensMap);
+            for (const id of porOs.keys()) { const o = ordensTl.get(id); if (!o || !o.tecnico_responsavel) ordensTl.set(id, { ...(o || { id }), tecnico_responsavel: SEMTEC }); }
+            const dados = tlMontar(movs, ordensTl, [...previstas, ...prevSemTec], []);
             // 27/11: pop-up da OS (tlAbrirOs) e aba Operação hoje usam as movimentações/ordens do arquivo
             dados.mov = movs; dados.ordens = ordensMap; dados.linhasOs = j.osHoje || [];
             dados.osHojePorId = new Map((j.osHoje || []).map(l => [String((l.dados || l)["ID OS"]), l.dados || l]));
@@ -541,6 +556,19 @@
             est.tl = { ...(est.tl || {}), carregando: false, erro: e.message || String(e) };
             return false;
         }
+    }
+    // 10/12 (tarefa 98): agendadas de hoje SEM técnico na OS — o tlAgendadasPrevistas descarta; aqui viram "Sem técnico"
+    function opPrevistasSemTec(linhas, visitadas, ja) {
+        const hoje = isoDia(new Date()), out = [];
+        for (const l of linhas) {
+            const r = l.dados || l, id = String(r["ID OS"] ?? "").trim();
+            if (!id || visitadas.has(id) || ja.has(id) || String(r["TECNICO AGENDA"] || "").trim()) continue;
+            const ag = dataBR(r.AGENDAMENTO);
+            if (!ag || isoDia(ag) !== hoje) continue;
+            if (typeof TL_EXCLUIR !== "undefined" && TL_EXCLUIR.test(norm(r.ASSUNTO))) continue;
+            out.push({ id, tec: SEMTEC, cliente: r.CLIENTE || "", cidade: nomeBonito(r.CIDADE), assunto: r.ASSUNTO || "", agendamento: ag });
+        }
+        return out;
     }
     function linhasTimeline(g) {
         const linhas = (est.tl && est.tl.dados && est.tl.dados.linhasTec) || [];
@@ -1203,7 +1231,58 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 .op-prod-bloco ul{margin:6px 0 0;padding-left:18px} .op-prod-bloco li{margin:3px 0}
 .op-prod-bloco ul.op-prod-inline{display:flex;flex-wrap:wrap;gap:4px 18px;padding-left:0;list-style:none}
 .op-prod-x{padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer} .op-prod-x:hover,.op-prod-x.on{text-decoration:underline}
-.op-busca{flex:1;min-width:200px;padding:7px 12px;border:1px solid var(--cor-borda);border-radius:999px;font:inherit;font-size:.86rem;background:var(--cor-fundo);color:var(--cor-texto)}`;
+.op-busca{flex:1;min-width:200px;padding:7px 12px;border:1px solid var(--cor-borda);border-radius:999px;font:inherit;font-size:.86rem;background:var(--cor-fundo);color:var(--cor-texto)}
+.op-sit.reag,.op-mini .reag{background:var(--tl-rosa-bg);color:var(--tl-rosa)} .op-barra .reag{background:var(--tl-rosa);opacity:.6}
+.op-mini .atras{color:var(--tl-vermelho);background:var(--tl-vermelho-bg)}
+.op-orig{display:inline-block;font-size:.68rem;padding:0 6px;border-radius:6px;border:1px dashed var(--cor-borda);color:var(--cor-texto-suave);vertical-align:middle;cursor:help}
+.op-semtec{border-style:dashed}
+.op-alerta.tem{border-color:color-mix(in srgb,var(--tl-vermelho) 45%,var(--cor-borda));background:color-mix(in srgb,var(--tl-vermelho) 4%,var(--cor-fundo-card))}
+.op-alerta-n{display:inline-block;min-width:1.6em;padding:0 8px;border-radius:999px;background:var(--tl-vermelho);color:#fff;text-align:center;font-size:.95rem}
+.op-alerta:not(.tem) .op-alerta-n{background:var(--tl-verde)}
+.op-regra{margin:0 2px 10px;font-size:.8rem}
+.op-nf-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px;max-height:360px;overflow:auto}
+.op-nf-tec{padding:8px 10px;border:1px solid var(--cor-borda);border-radius:12px;background:var(--cor-fundo-card)}
+.op-nf-n{display:inline-block;min-width:1.5em;padding:0 6px;border-radius:999px;background:var(--tl-vermelho-bg);color:var(--tl-vermelho);font-weight:700;text-align:center;font-size:.8rem}
+.op-nf-os{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.op-nf-chip{display:inline-block;max-width:100%;padding:2px 8px;border-radius:8px;font-size:.78rem;font-weight:600;text-decoration:none;background:var(--tl-cinza-bg);color:var(--tl-cinza);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.op-nf-chip small{font-weight:500}
+.op-nf-chip.atras{background:var(--tl-vermelho-bg);color:var(--tl-vermelho)} .op-nf-chip.interr,.op-nf-chip.reag{background:var(--tl-rosa-bg);color:var(--tl-rosa)}
+.op-nf-mark{display:inline-block;font-size:.68rem;font-weight:700;padding:1px 6px;border-radius:6px;background:var(--tl-vermelho);color:#fff}
+.op-motivo{font-size:.76rem;color:var(--tl-rosa);max-width:240px;white-space:normal}
+.op-tot{font-size:.88rem} .op-tot .p b{color:var(--cor-primaria)} .op-tot .g b{color:var(--tl-roxo)}
+.op-semjust{font-size:.82rem;padding:3px 10px;border-radius:999px;font-weight:600}
+.op-semjust.falta{background:var(--tl-vermelho-bg);color:var(--tl-vermelho)} .op-semjust.ok{background:var(--tl-verde-bg);color:var(--tl-verde)}
+.op-pcel{min-width:130px;white-space:nowrap}
+.op-pbar{position:relative;display:inline-block;width:70px;height:9px;border-radius:999px;background:var(--tl-cinza-bg);vertical-align:middle;margin-right:6px;overflow:hidden}
+.op-pbar i{position:absolute;left:0;top:0;bottom:0;border-radius:999px}
+.op-pbar.p i{background:var(--cor-primaria)} .op-pbar.g i{background:var(--tl-roxo)}
+.op-pbar em{position:absolute;right:0;top:0;bottom:0;width:3px;background:var(--tl-verde)}
+.op-pnum{font-variant-numeric:tabular-nums} .op-pnum.p{color:var(--cor-primaria)} .op-pnum.g{color:var(--tl-roxo)}
+.op-pg{white-space:nowrap;font-size:.84rem} .op-pg .p{color:var(--cor-primaria)} .op-pg .g{color:var(--tl-roxo)}
+.op-just{max-width:220px;font-size:.84rem;white-space:normal} .op-falta{color:var(--tl-vermelho);font-weight:600;font-size:.8rem}
+.op-det td{background:var(--cor-fundo-elevado)!important;cursor:default}
+.op-det-in{display:flex;flex-direction:column;gap:6px;font-size:.84rem;white-space:normal;line-height:1.7}
+.oj-btn{display:inline-block;margin-left:4px;padding:1px 9px;border-radius:999px;font:inherit;font-size:.74rem;font-weight:600;cursor:pointer;border:1px solid;vertical-align:middle;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.oj-btn.falta{border-color:var(--tl-vermelho);color:var(--tl-vermelho);background:var(--tl-vermelho-bg)}
+.oj-btn.ok{border-color:transparent;color:var(--tl-verde);background:var(--tl-verde-bg)}
+.oj-aviso{margin:0 0 10px;padding:8px 12px;border-radius:10px;background:#fef3c7;color:#92400e;font-size:.84rem}
+html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
+.oj-fundo{position:fixed;inset:0;z-index:4000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.45)}
+.oj-modal{--tl-verde:#15803d;--tl-vermelho:#dc2626;--tl-roxo:#7c3aed;width:min(620px,100%);max-height:calc(100vh - 32px);overflow:auto;display:flex;flex-direction:column;gap:12px;padding:18px 20px;border-radius:18px;background:var(--cor-fundo-card);color:var(--cor-texto);box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.oj-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:10px} .oj-cab b{font-size:1.1rem}
+.oj-x{border:0;background:none;color:var(--cor-texto-suave);font-size:1.6rem;line-height:1;cursor:pointer}
+.oj-nums{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+@media (max-width:560px){.oj-nums{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.oj-nums div{padding:6px 8px;border:1px solid var(--cor-borda);border-radius:10px;text-align:center}
+.oj-nums span{display:block;font-size:.62rem;line-height:1.2;min-height:2.4em;text-transform:uppercase;color:var(--cor-texto-suave)} .oj-nums b{font-size:1.15rem}
+.oj-nums .oj-p b{color:var(--cor-primaria)} .oj-nums .oj-g b{color:var(--tl-roxo)}
+.oj-nf{font-size:.84rem} .oj-nf summary{cursor:pointer;font-weight:600;color:var(--tl-vermelho)} .oj-nf ul{margin:6px 0 0;padding-left:18px;max-height:150px;overflow:auto}
+.oj-campo{display:flex;flex-direction:column;gap:4px;font-size:.86rem;font-weight:600}
+.oj-campo em{font-style:normal;font-size:.72rem;font-weight:700;color:var(--tl-vermelho);text-transform:uppercase;margin-left:4px}
+.oj-campo select,.oj-campo input,.oj-campo textarea{font:inherit;font-weight:400;padding:8px 10px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-fundo);color:var(--cor-texto)}
+.oj-campo textarea{resize:vertical}
+.oj-rod{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end} .oj-rod>.acp-suave{margin-right:auto;font-size:.8rem}
+.oj-erro{color:var(--tl-vermelho);font-size:.84rem;font-weight:600}`;
         document.head.appendChild(s);
     }
 
@@ -1217,7 +1296,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     // O que cada técnico fez hoje (pela timeline do IXC que o robô publica no R2): finalizadas no tempo / passaram,
     // em execução, deslocamento, não concluídas, previstas e atrasadas — separado por grupo do COP, com filtro
     // de cidade e a lista completa das OS do dia. Clicar numa OS abre o pop-up da OS (tlAbrirOs).
-    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", diag: "", timer: null };
+    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", diag: "", det: "", timer: null };
     const SEM_DIAG = "__sem__";
     // 27/11: filtro de assunto — "g:<grupo de assunto>" (grupoDoAssunto) ou "a:<assunto>"
     const assuntoDoBloco = b => b.info.assunto || b.a || "";
@@ -1238,12 +1317,20 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
     }
     const OP_SIT = {
         fin: ["Feita no tempo", "fin"], "fin-over": ["Passou do tempo", "over"], exec: ["Em execução", "exec"],
-        desloc: ["Em deslocamento", "desloc"], interr: ["Não concluída", "interr"], prev: ["Prevista", "prev"], atras: ["Atrasada (não iniciada)", "atras"]
+        desloc: ["Em deslocamento", "desloc"], interr: ["Não concluída", "interr"], reag: ["Reagendada (sem visita)", "reag"],
+        prev: ["Prevista", "prev"], atras: ["Atrasada (não iniciada)", "atras"]
     };
     const sitDe = b => b.tipo === "prev" ? (b.fila ? "atras" : "prev") : b.estado;
-    const OP_FILTROS = [["", "Todas"], ["final", "Finalizadas"], ["campo", "Em campo"], ["interr", "Não concluídas"], ["pend", "Previstas / atrasadas"]];
-    const passaSit = s => !op.sit || (op.sit === "final" ? s === "fin" || s === "fin-over" : op.sit === "campo" ? s === "exec" || s === "desloc"
-        : op.sit === "pend" ? s === "prev" || s === "atras" : s === op.sit);
+    const OP_FILTROS = [["", "Todas"], ["final", "Finalizadas"], ["campo", "Em campo"], ["interr", "Não concluídas / reagendadas"], ["pend", "Previstas / atrasadas"], ["naofeito", "Não feitas hoje"]];
+    const passaSit = (s, b) => !op.sit || (op.sit === "final" ? s === "fin" || s === "fin-over" : op.sit === "campo" ? s === "exec" || s === "desloc"
+        : op.sit === "pend" ? s === "prev" || s === "atras" : op.sit === "interr" ? s === "interr" || s === "reag"
+        : op.sit === "naofeito" ? !!(b && b.naoFeito) : s === op.sit);
+    // 10/12 (tarefa 98): "não feito hoje" — regra mostrada na tela. Até o fim do expediente (OP_FIM_DIA h) conta o que já
+    // não tem como ser feito no horário: atrasada (agenda passou e não começou), não concluída (visitou e saiu sem fechar)
+    // e reagendada; depois do fim do expediente conta TUDO o que estava na agenda de hoje e não foi finalizado.
+    // OS finalizada hoje por qualquer técnico, ou em campo agora com outro técnico (antes do fim do dia), não conta.
+    const OP_FIM_DIA = 18;
+    const passouFimDia = () => new Date().getHours() >= OP_FIM_DIA;
 
     function opInfoOs(id) {
         const d = est.tl.dados, o = (d.ordens && d.ordens.get(id)) || {}, c = est.cache && est.cache.porOs.get(id);
@@ -1253,16 +1340,28 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             cidade: (c && c.cidade) || nomeBonito(o.cidade || h.CIDADE || ""), bairro: (c && c.bairro) || nomeBonito(h.BAIRRO || ""),
             diag: String(o.diag || h.DIAGNOSTICO || "").trim(),   // 03/12: o robô manda o diagnóstico em ordens (timeline-dados.json)
             // 04/12: setor da OS (Produtividade de hoje) — ordens da timeline (quando o robô mandar), agendadas de hoje, OS em aberto ou já vista em aberto
-            setor: String(o.setor || h.SETOR || (c && c.setor) || est.setorVisto.get(id) || "").trim()
+            setor: String(o.setor || h.SETOR || (c && c.setor) || est.setorVisto.get(id) || "").trim(),
+            // 10/12 (tarefa 97/98): de onde o robô tirou o técnico — "deslocamento" | "execucao" | "os" (colaborador da OS)
+            origem: String(o.tecnico_origem || "")
         };
     }
+    // reagendamentos de hoje por OS (o mais recente) — vêm das OS em aberto (R2), que trazem quem reagendou e o motivo
+    function opReagHoje() {
+        const hoje = isoDia(new Date()), m = new Map();
+        for (const r of (est.cache && est.cache.reag) || []) {
+            if (!r.data || isoDia(r.data) !== hoje) continue;
+            const u = m.get(r.os.id); if (!u || r.data > u.data) m.set(r.os.id, r);
+        }
+        return m;
+    }
+    const motivoReag = r => r ? String(r.resposta || r.msg || "").replace(/\s+/g, " ").trim().slice(0, 160) : "";
     function opModelo() {
         const linhas = est.tl.dados.linhasTec || [], usadas = new Set(), tecs = [];
         const cad = gruposHoje().flatMap((g, gi) => (g.tecnicos || []).map(t => ({ g, gi, t })));
         for (const { g, gi, t } of cad) {
             const outros = new Set(cad.filter(x => x.t !== t).map(x => semSufixo(x.t.nome)));
             const blocos = [];
-            for (const lt of linhas) if (mesmoNome(lt.nome, t.nome) && (semSufixo(lt.nome) === semSufixo(t.nome) || !outros.has(semSufixo(lt.nome)))) { blocos.push(...lt.blocos); usadas.add(lt); }
+            for (const lt of linhas) if (lt.nome !== SEMTEC && mesmoNome(lt.nome, t.nome) && (semSufixo(lt.nome) === semSufixo(t.nome) || !outros.has(semSufixo(lt.nome)))) { blocos.push(...lt.blocos); usadas.add(lt); }
             const nomes = [t.nome, ...linhas.filter(lt => usadas.has(lt) && mesmoNome(lt.nome, t.nome)).map(lt => lt.nome)];
             tecs.push({ chave: `${gi}|${t.id || norm(t.nome)}`, nome: nomeTec(t), t, gi, grupo: g.nome, cidade: t.cidade || "", dupla: t.dupla || "", blocos, nomes });
         }
@@ -1271,14 +1370,56 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const fora = new Map();
         for (const lt of linhas) if (!usadas.has(lt) && lt.blocos.length) {
             const cid = lt.cidade === "Sem cidade" ? "" : lt.cidade;
-            const k = lt.fora ? `-1|fora|${norm(lt.cidade)}` : `-1|${norm(lt.nome)}`;
+            const sem = lt.nome === SEMTEC;
+            const k = sem ? `${GI_SEMTEC}|semtec` : lt.fora ? `-1|fora|${norm(lt.cidade)}` : `-1|${norm(lt.nome)}`;
             const x = fora.get(k);
-            if (x) { x.blocos.push(...lt.blocos); if (cid && !cidadesDe(x).some(c => norm(c) === norm(cid))) x.cidade = [x.cidade, cid].filter(Boolean).join(", "); continue; }
-            const novo = { chave: k, nome: lt.fora ? `Fora da escala (${lt.cidade})` : curto(nomeBonito(lt.nome)), t: null, gi: -1, grupo: "Fora dos grupos", cidade: cid, blocos: [...lt.blocos], nomes: lt.fora ? [] : [lt.nome] };
+            if (x) { x.blocos.push(...lt.blocos); if (!sem && cid && !cidadesDe(x).some(c => norm(c) === norm(cid))) x.cidade = [x.cidade, cid].filter(Boolean).join(", "); continue; }
+            const novo = sem ? { chave: k, nome: SEMTEC, t: null, gi: GI_SEMTEC, grupo: SEMTEC, cidade: "", blocos: [...lt.blocos], nomes: [] }
+                : { chave: k, nome: lt.fora ? `Fora da escala (${lt.cidade})` : curto(nomeBonito(lt.nome)), t: null, gi: -1, grupo: "Fora dos grupos", cidade: cid, blocos: [...lt.blocos], nomes: lt.fora ? [] : [lt.nome] };
             fora.set(k, novo); tecs.push(novo);
         }
-        for (const x of tecs) x.blocos = x.blocos.map(b => ({ ...b, sit: sitDe(b), info: opInfoOs(String(b.id)) })).sort((a, b) => a.ini - b.ini);
+        opReagSemVisita(tecs, fora);
+        const reagPor = opReagHoje();
+        for (const x of tecs) x.blocos = x.blocos.map(b => {
+            const nb = { ...b, sit: b.sit || sitDe(b), info: opInfoOs(String(b.id)) };
+            if (nb.sit === "interr" && !nb.motivo) nb.motivo = motivoReag(reagPor.get(String(b.id)));
+            return nb;
+        }).sort((a, b) => a.ini - b.ini);
         return tecs;
+    }
+    // 10/12 (tarefa 98): OS reagendada hoje SEM visita (o técnico nem saiu, ou o COP mudou a data) some da timeline —
+    // a agenda de hoje virou outro dia. Volta como bloco "reagendada" no técnico da OS, com quem reagendou e o motivo.
+    // Só entra se ela estava na agenda de hoje (agenda antes do reagendamento = hoje) ou se quem reagendou é técnico.
+    // Reagendada para mais tarde HOJE já aparece como prevista (osHoje) e não é repetida aqui.
+    function opReagSemVisita(tecs, fora) {
+        const hoje = isoDia(new Date()), agora = new Date();
+        const jaTem = new Set(tecs.flatMap(x => x.blocos.map(b => String(b.id))));
+        const cop = prodListas().cop, ordens = (est.tl.dados && est.tl.dados.ordens) || new Map();
+        const acha = nome => {
+            if (!nome || cop.has(semSufixo(nome))) return null;
+            return tecs.find(x => x.gi >= 0 && x.t && semSufixo(x.t.nome) === semSufixo(nome))
+                || tecs.find(x => x.gi !== GI_SEMTEC && (x.nomes || []).some(n => mesmoNome(n, nome)));
+        };
+        for (const [id, r] of opReagHoje()) {
+            if (jaTem.has(id) || SETORES_FORA.has(norm(r.os.setor))) continue;
+            if (typeof TL_EXCLUIR !== "undefined" && TL_EXCLUIR.test(norm(r.os.assunto))) continue;
+            const porQuem = acha(r.quem);
+            const estavaHoje = r.agendaAntes && isoDia(r.agendaAntes) === hoje;
+            if (!estavaHoje && !porQuem) continue;
+            const porId = r.os.tecId ? tecs.find(x => x.gi >= 0 && x.t && String(x.t.id) === String(r.os.tecId)) : null;
+            const o = ordens.get(id);
+            let x = porQuem || porId || (o && o.tecnico_responsavel ? acha(o.tecnico_responsavel) : null);
+            if (!x) {
+                x = fora.get(`${GI_SEMTEC}|semtec`);
+                if (!x) { x = { chave: `${GI_SEMTEC}|semtec`, nome: SEMTEC, t: null, gi: GI_SEMTEC, grupo: SEMTEC, cidade: "", blocos: [], nomes: [] }; fora.set(x.chave, x); tecs.push(x); }
+            }
+            const nova = r.os.agenda && isoDia(r.os.agenda) === hoje ? r.os.agenda : null;
+            const motivo = motivoReag(r);
+            x.blocos.push({ tipo: "reag", id, cli: r.os.cliente, a: r.os.assunto, exp: "", ini: nova || r.data, fim: null,
+                sit: nova ? (nova > agora ? "prev" : "atras") : "reag", motivo, quem: r.quem, novaAgenda: r.os.agenda,
+                perf: `↺ reagendada${r.quem ? ` por ${curto(nomeBonito(r.quem))}` : ""}${r.os.agenda ? ` para ${r.os.agenda.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}${nova ? ` ${hora(nova)}` : ""}` : ""}` });
+            jaTem.add(id);
+        }
     }
     const cidadesDe = x => String(x.cidade || "").split(/\s*[,;\/]\s*/).map(c => c.trim()).filter(Boolean);
     function opCidades(tecs) {
@@ -1302,7 +1443,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         }).filter(Boolean);
     }
     function opConta(blocos) {
-        const c = { fin: 0, "fin-over": 0, exec: 0, desloc: 0, interr: 0, prev: 0, atras: 0 };
+        const c = { fin: 0, "fin-over": 0, exec: 0, desloc: 0, interr: 0, reag: 0, prev: 0, atras: 0 };
         blocos.forEach(b => { c[b.sit] = (c[b.sit] || 0) + 1; });
         c.final = c.fin + c["fin-over"]; c.total = blocos.length;
         return c;
@@ -1388,6 +1529,191 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         return { campo, infra, sup, romp: [...romp.values()], excl, semSetor };
     }
 
+    // ---------- 10/12 (tarefa 98): desfecho do dia, produtividade produtiva × geral e justificativa por técnico ----------
+    // Desfecho de cada OS distinta na agenda do técnico: finalizada > em campo > reagendada/não concluída > atrasada > prevista.
+    function opDia(blocos) {
+        const por = new Map();
+        blocos.forEach(b => { const k = String(b.id); (por.get(k) || por.set(k, []).get(k)).push(b); });
+        const d = { agenda: por.size, fin: 0, campo: 0, naofeita: 0, atras: 0, prev: 0, os: { fin: [], campo: [], naofeita: [], atras: [], prev: [] } };
+        for (const bs of por.values()) {
+            const tem = (...s) => bs.filter(b => s.includes(b.sit)).sort((a, b) => (b.fim || b.ini) - (a.fim || a.ini))[0];
+            let cat, ref;
+            if ((ref = tem("fin", "fin-over"))) cat = "fin";
+            else if ((ref = tem("exec", "desloc"))) cat = "campo";
+            else if ((ref = tem("interr", "reag"))) cat = "naofeita";
+            else if ((ref = tem("atras"))) cat = "atras";
+            else { ref = bs[0]; cat = "prev"; }
+            d[cat]++; d.os[cat].push(ref);
+        }
+        return d;
+    }
+    // capacidade: a mesma da Escala › Capacidade (configuracoes_app "capacidade_operacional": valor do técnico, senão o padrão
+    // da situação dele na escala de hoje — manutenção 6 / instalação 4). Lida 1 vez por dia por página (1 linha).
+    const CAP_PADRAO = { instalador: 4, manutencao: 6 };
+    async function opCarregarCap() {
+        const dia = isoDia(new Date());
+        if (est.capCfg && est.capCfgDia === dia) return;
+        try {
+            const { data, error } = await supabaseClient.from("configuracoes_app").select("valor").eq("chave", "capacidade_operacional").maybeSingle();
+            if (error) throw error;
+            const v = (data && data.valor) || {};
+            est.capCfg = { padrao: { ...CAP_PADRAO, ...(v.padrao || {}) }, porTecnico: v.porTecnico || {} };
+        } catch (e) { console.warn("Operação hoje / capacidade:", e.message || e); est.capCfg = est.capCfg || { padrao: { ...CAP_PADRAO }, porTecnico: {} }; }
+        est.capCfgDia = dia;
+    }
+    function opEscHoje() {
+        const dia = isoDia(new Date()), n = (est.escTechs || []).length;
+        if (est.opEsc && est.opEsc.dia === dia && est.opEsc.n === n) return est.opEsc;
+        let lista = [];
+        try { if (n && typeof EscalaDia !== "undefined") { const d0 = new Date(); d0.setHours(0, 0, 0, 0); lista = EscalaDia.montarDia(est.escTechs, d0); } }
+        catch (e) { console.warn("Operação hoje / escala:", e.message || e); }
+        est.opEsc = { dia, n, lista, por: new Map() };
+        return est.opEsc;
+    }
+    function opEscDoTec(x) {
+        const E = opEscHoje();
+        if (!E.lista.length) return null;
+        if (E.por.has(x.chave)) return E.por.get(x.chave);
+        const nomes = [x.t && x.t.nome, ...(x.nomes || [])].filter(Boolean);
+        let achou = null;
+        for (const n of nomes) { achou = E.lista.find(d => semSufixo(d.tech.nome) === semSufixo(n)); if (achou) break; }
+        if (!achou) for (const n of nomes) { const c = E.lista.filter(d => mesmoNome(d.tech.nome, n)); if (c.length === 1) { achou = c[0]; break; } }
+        E.por.set(x.chave, achou || null);
+        return achou || null;
+    }
+    function opCap(x, d) {
+        const cfg = est.capCfg || { padrao: { ...CAP_PADRAO }, porTecnico: {} };
+        const e = opEscDoTec(x);
+        const parceiro = (e && e.parceiro && e.parceiro.nome) || x.dupla;
+        if (!d.agenda && parceiro) return { v: 0, fonte: `dupla com ${curto(nomeBonito(parceiro))} — a capacidade da equipe conta no parceiro` };
+        const aj = e ? cfg.porTecnico[e.tech.id] : undefined;
+        if (aj !== undefined && aj !== null && aj !== "") return { v: Number(aj), fonte: "valor do técnico (Escala › Capacidade)" };
+        if (e && e.trabalha) return { v: Number(cfg.padrao[e.resumo.situacao] || 0), fonte: `padrão ${e.resumo.situacao === "manutencao" ? "manutenção" : "instalação"} (Escala › Capacidade)` };
+        return { v: Number(cfg.padrao.manutencao || 0), fonte: e ? "padrão manutenção — fora da escala hoje" : "padrão manutenção — não achei o técnico na escala" };
+    }
+    const opForaHoje = x => { const e = opEscDoTec(x); return e && !e.trabalha ? (FORA_ROT[e.resumo.situacao] || "Não trabalha hoje") : ""; };
+    const pctTxt = v => v == null ? "—" : `${v}%`;
+
+    // OBS + justificativa por técnico por dia: tabela obs_tecnico_dia (database/obs_tecnico_dia.sql), 1 linha por técnico por dia —
+    // pronta para a planilha diária. Lida 1 vez ao abrir e junto com as OS em aberto (10 em 10 min): ~1 linha por técnico, só de hoje.
+    // Sem a tabela criada: aviso na tela; no servidor local (teste) grava só neste navegador, nunca no banco.
+    const OJ_TAB = "obs_tecnico_dia", OJ_LOCAL = "cop_obs_tecnico_dia_teste";
+    const OJ_MOTIVOS = ["Dentro da meta", "Chuva / tempo", "Cliente ausente / sem acesso ao local", "Rota longa / muito deslocamento",
+        "OS demorada / complexa", "Falta de material / equipamento", "Problema no veículo", "Apoio a outra equipe",
+        "Dupla — produção no parceiro", "Chegou tarde / saiu cedo", "Treinamento / reunião / administrativo",
+        "Agenda fraca (poucas OS para ele)", "Técnico ruim / baixa produtividade", "Outro (descrever)"];
+    const ojChave = x => x.t ? chaveTec(x.t) : `nome:${semSufixo((x.nomes || [])[0] || x.nome)}`;
+    const ojReg = chave => (est.oj && est.oj.map.get(chave)) || null;
+    const ojTem = chave => { const r = ojReg(chave); return !!(r && String(r.justificativa || "").trim()); };
+    const tabelaFalta = e => !!e && (e.code === "PGRST205" || e.code === "42P01" || /could not find the table|does not exist|schema cache/i.test(e.message || ""));
+    const ojLocalTodos = () => { try { return JSON.parse(localStorage.getItem(OJ_LOCAL)) || []; } catch { return []; } };
+    async function ojCarregar(forcar) {
+        const dia = isoDia(new Date());
+        if (!forcar && est.oj && est.oj.dia === dia) return;
+        const oj = { dia, tabela: true, map: new Map(), erro: "" };
+        try {
+            const { data, error } = await supabaseClient.from(OJ_TAB)
+                .select("data, chave_tecnico, id_tecnico, nome, grupo, cidade, justificativa, justificativa_detalhe, obs, autor, atualizado_em").eq("data", dia);
+            if (error) throw error;
+            (data || []).forEach(r => oj.map.set(r.chave_tecnico, r));
+        } catch (e) {
+            if (tabelaFalta(e)) { oj.tabela = false; if (LOCAL) ojLocalTodos().filter(r => r.data === dia).forEach(r => oj.map.set(r.chave_tecnico, r)); }
+            else { oj.erro = e.message || String(e); if (est.oj && est.oj.dia === dia) oj.map = est.oj.map; console.warn("Operação hoje / justificativas:", oj.erro); }
+        }
+        est.oj = oj;
+    }
+    async function ojSalvar(reg) {
+        const agora = new Date().toISOString();
+        const r = { ...reg, autor: APP?.usuario?.nome || APP?.usuario?.email || null, autor_email: APP?.usuario?.email || null, atualizado_em: agora };
+        if (!est.oj.tabela) {
+            if (!LOCAL) throw new Error("a tabela obs_tecnico_dia ainda não foi criada no Supabase (database/obs_tecnico_dia.sql)");
+            const l = ojLocalTodos().filter(x => !(x.data === r.data && x.chave_tecnico === r.chave_tecnico));
+            l.push({ ...r, criado_em: (ojReg(r.chave_tecnico) || {}).criado_em || agora });
+            localStorage.setItem(OJ_LOCAL, JSON.stringify(l.filter(x => x.data >= isoDia(new Date(Date.now() - 7 * 86400000)))));
+            est.oj.map.set(r.chave_tecnico, r); return;
+        }
+        const { error } = await supabaseClient.from(OJ_TAB).upsert(r, { onConflict: "data,chave_tecnico" });
+        if (error) throw error;
+        est.oj.map.set(r.chave_tecnico, r);
+    }
+    function ojFechar() { const m = $("ojModal"); if (m) m.remove(); document.removeEventListener("keydown", ojTecla); }
+    function ojTecla(e) { if (e.key === "Escape") ojFechar(); }
+    function ojAbrir(chave) {
+        const R = op.ultProd && op.ultProd.get(chave);
+        if (!R) return;
+        ojFechar();
+        const ob = ojReg(chave) || {}, { x, d, cap } = R;
+        const osLi = (b, extra) => `<li><a href="#" data-op-os="${esc(b.id)}">${esc(b.id)}</a> · ${esc(tlCurto(b.info.assunto || b.a || ""))}${b.info.cidade ? ` · ${esc(b.info.cidade)}` : ""}${extra ? ` — <span class="acp-suave">${esc(extra)}</span>` : ""}</li>`;
+        const nf = [...d.os.naofeita, ...d.os.atras].map(b => osLi(b, b.sit === "atras" ? "atrasada, não iniciada" : (b.motivo || (b.perf || "").replace(/^↺\s*/, "") || OP_SIT[b.sit][0]))).join("");
+        const quando = ob.atualizado_em ? new Date(ob.atualizado_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+        const motivoAtual = String(ob.justificativa || "");
+        const opcoes = [...OJ_MOTIVOS, ...(motivoAtual && !OJ_MOTIVOS.includes(motivoAtual) ? [motivoAtual] : [])];
+        const fundo = document.createElement("div");
+        fundo.id = "ojModal"; fundo.className = "oj-fundo";
+        fundo.innerHTML = `<div class="oj-modal" role="dialog" aria-modal="true" aria-labelledby="ojTit">
+            <div class="oj-cab"><div><b id="ojTit">${esc(x.nome)}</b><div class="acp-suave">${esc([x.grupo, x.cidade, R.fora].filter(Boolean).join(" · "))} · ${esc(new Date().toLocaleDateString("pt-BR"))}</div></div>
+              <button type="button" class="oj-x" data-oj-fechar aria-label="Fechar">×</button></div>
+            ${est.oj && !est.oj.tabela ? `<div class="oj-aviso">${LOCAL ? "Tabela <b>obs_tecnico_dia</b> ainda não criada no Supabase — <b>modo teste</b>: o que salvar aqui fica só neste navegador." : "Tabela <b>obs_tecnico_dia</b> ainda não criada no Supabase — não dá para salvar. Cole o arquivo database/obs_tecnico_dia.sql no SQL Editor."}</div>` : ""}
+            <div class="oj-nums">
+              <div><span>Na agenda</span><b>${d.agenda}</b></div><div><span>Finalizadas</span><b>${d.fin}</b></div>
+              <div><span>Reag. / não feitas</span><b>${d.naofeita}</b></div><div><span>Atrasadas / pendentes</span><b>${d.atras + d.prev + d.campo}</b></div>
+              <div><span>Capacidade</span><b>${cap.v}</b></div>
+              <div class="oj-p"><span>Produtiva</span><b>${pctTxt(R.prodPct)}</b></div><div class="oj-g"><span>Geral</span><b>${pctTxt(R.geralPct)}</b></div>
+            </div>
+            ${nf ? `<details class="oj-nf" open><summary>${d.naofeita + d.atras} OS não feita${d.naofeita + d.atras === 1 ? "" : "s"} na agenda dele</summary><ul>${nf}</ul></details>` : ""}
+            <label class="oj-campo"><span>Justificativa de produtividade <em>obrigatória</em></span>
+              <select data-oj-motivo><option value="">— escolha —</option>${opcoes.map(m => `<option ${m === motivoAtual ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+            <label class="oj-campo"><span>Detalhe da justificativa <span class="acp-suave">(obrigatório em "Outro")</span></span>
+              <input data-oj-detalhe maxlength="300" value="${esc(ob.justificativa_detalhe || "")}" placeholder="Ex.: choveu das 10h às 14h em Cachoeiras; 2 clientes sem ninguém em casa"></label>
+            <label class="oj-campo">Observações do dia
+              <textarea data-oj-obs maxlength="1000" rows="4" placeholder="O que aconteceu com o técnico hoje (carro, rota, material, cliente, comportamento…)">${esc(ob.obs || "")}</textarea></label>
+            <div class="oj-rod">
+              <span class="acp-suave">${quando ? `Última edição: ${esc(curto(ob.autor || ""))} em ${quando}` : "Ainda sem justificativa hoje"}</span>
+              <span class="oj-erro" data-oj-erro></span>
+              <button type="button" class="acp-btn" data-oj-fechar>Cancelar</button>
+              <button type="button" class="acp-btn prim" data-oj-salvar>Salvar</button>
+            </div>
+          </div>`;
+        document.body.appendChild(fundo);
+        document.addEventListener("keydown", ojTecla);
+        fundo.addEventListener("click", e => { if (e.target === fundo) ojFechar(); });
+        fundo.querySelectorAll("[data-oj-fechar]").forEach(b => b.addEventListener("click", ojFechar));
+        fundo.querySelectorAll("[data-op-os]").forEach(a => a.addEventListener("click", e => {
+            e.preventDefault();
+            if (typeof tlAbrirOs === "function") tlAbrirOs(a.dataset.opOs, { ...est.tl.dados, linhasOs: est.linhasOs || est.tl.dados.linhasOs });
+        }));
+        const sel = fundo.querySelector("[data-oj-motivo]");
+        sel.focus();
+        fundo.querySelector("[data-oj-salvar]").addEventListener("click", async e => {
+            const btn = e.currentTarget, erro = fundo.querySelector("[data-oj-erro]");
+            const motivo = sel.value, det = fundo.querySelector("[data-oj-detalhe]").value.trim(), obs = fundo.querySelector("[data-oj-obs]").value.trim();
+            if (!motivo) { erro.textContent = "Escolha a justificativa de produtividade."; sel.focus(); return; }
+            if (/^Outro/.test(motivo) && !det) { erro.textContent = "Descreva o motivo no detalhe."; fundo.querySelector("[data-oj-detalhe]").focus(); return; }
+            btn.disabled = true; erro.textContent = "";
+            try {
+                await ojSalvar({ data: est.oj.dia, chave_tecnico: chave, id_tecnico: (x.t && x.t.id) ? String(x.t.id) : null, nome: x.t ? x.t.nome : (x.nomes[0] || x.nome),
+                    grupo: x.grupo || null, cidade: x.cidade || null, justificativa: motivo, justificativa_detalhe: det || null, obs: obs || null,
+                    agenda: d.agenda, finalizadas: d.fin, nao_feitas: d.naofeita, atrasadas: d.atras, pendentes: d.prev + d.campo, capacidade: cap.v,
+                    produtiva_pct: R.prodPct, geral_pct: R.geralPct });
+                ojFechar(); opRender();
+            } catch (er) { btn.disabled = false; erro.textContent = "Não salvou: " + (er.message || er); }
+        });
+    }
+    // planilha do dia: 1 linha por técnico (a mesma estrutura da tabela), para colar na planilha diária
+    function ojCsv(linhas) {
+        const cel = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+        const cab = ["Data", "Técnico", "ID IXC", "Grupo", "Cidade", "Na agenda", "Finalizadas", "Reag./não feitas", "Atrasadas", "Pendentes", "Capacidade",
+            "Produtiva %", "Geral %", "Justificativa", "Detalhe", "Observações", "Quem anotou", "Anotado em"];
+        const l = linhas.map(r => { const o = ojReg(r.chave) || {};
+            return [new Date().toLocaleDateString("pt-BR"), r.x.t ? r.x.t.nome : r.x.nome, r.x.t && r.x.t.id || "", r.x.grupo, r.x.cidade, r.d.agenda, r.d.fin, r.d.naofeita, r.d.atras,
+                r.d.prev + r.d.campo, r.cap.v, r.prodPct ?? "", r.geralPct ?? "", o.justificativa || "", o.justificativa_detalhe || "", o.obs || "", o.autor || "",
+                o.atualizado_em ? new Date(o.atualizado_em).toLocaleString("pt-BR") : ""].map(cel).join(";"); });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob(["﻿" + [cab.join(";"), ...l].join("\r\n")], { type: "text/csv;charset=utf-8" }));
+        a.download = `Produtividade e justificativas ${isoDia(new Date())}.csv`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+
     function opRender() {
         const alvo = $("opHojeConteudo");
         if (!alvo) return;
@@ -1402,6 +1728,25 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const campoPor = new Map(cls_.campo.map(r => [r.x.chave, r.blocos]));
         const tecs = recorte.filter(x => campoPor.has(x.chave) || (x.gi >= 0 && !x.blocos.length && !cls_.excl.has(x.chave)))
             .map(x => ({ ...x, blocos: campoPor.get(x.chave) || [] }));
+        // 10/12 (tarefa 98): marca o que NÃO foi feito hoje (regra em OP_FIM_DIA) — olha todas as OS do dia (finalizada por
+        // qualquer técnico não conta)
+        const finG = new Set(), ativoG = new Set(), fimDia = passouFimDia();
+        todos.forEach(x => x.blocos.forEach(b => { const id = String(b.id); if (b.sit === "fin" || b.sit === "fin-over") finG.add(id); if (b.sit === "exec" || b.sit === "desloc") ativoG.add(id); }));
+        todos.forEach(x => x.blocos.forEach(b => {
+            const id = String(b.id);
+            b.naoFeito = !finG.has(id) && (b.sit === "atras" || ((b.sit === "interr" || b.sit === "reag") && (fimDia || !ativoG.has(id)))
+                || (fimDia && (b.sit === "prev" || b.sit === "exec" || b.sit === "desloc")));
+        }));
+        // produtividade produtiva × geral por técnico do dia (Sem técnico e "Fora da escala" não são técnicos)
+        const ehReal = x => x.gi !== GI_SEMTEC && !String(x.chave).includes("|fora|");
+        const prodLinhas = tecs.filter(ehReal).map(x => {
+            const d = opDia(x.blocos), cap = opCap(x, d), fora = opForaHoje(x);
+            return { x, d, cap, fora, chave: ojChave(x), ger: d.fin + d.naofeita,
+                prodPct: cap.v ? Math.round(d.fin / cap.v * 100) : null, geralPct: cap.v ? Math.round((d.fin + d.naofeita) / cap.v * 100) : null };
+        }).filter(r => r.d.agenda || !r.fora);       // de férias/folga/atestado e sem OS: não é técnico do dia
+        op.ultProd = new Map(prodLinhas.map(r => [r.chave, r]));
+        op.ultProdLista = prodLinhas;
+        const semJust = prodLinhas.filter(r => !ojTem(r.chave));
         const k = opConta(tecs.flatMap(x => x.blocos));
         const comOs = tecs.filter(x => x.blocos.some(b => b.tipo === "os")).length;
         const semMov = tecs.filter(x => x.gi >= 0 && !x.blocos.some(b => b.tipo === "os")).length;
@@ -1410,39 +1755,109 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const kpi = (rot, v, cls = "", dica = "") => `<div class="acp-kpi ${cls}" ${dica ? `title="${esc(dica)}"` : ""}><span>${rot}</span><b>${v}</b></div>`;
         const obsOk = est.obsDia === isoDia(new Date());
 
-        const gruposVis = [...new Set(tecs.map(x => x.gi))].sort((a, b) => ((a < 0) - (b < 0)) || a - b);
+        const ordemGi = gi => gi >= 0 ? gi : 1000 - gi;      // grupos, depois "Fora dos grupos", depois "Sem técnico"
+        const gruposVis = [...new Set(tecs.map(x => x.gi))].sort((a, b) => ordemGi(a) - ordemGi(b));
+        const btnOj = x => {
+            const r = op.ultProd.get(ojChave(x));
+            if (!ehReal(x) || !r) return "";
+            const o = ojReg(r.chave), tem = ojTem(r.chave);
+            return `<button type="button" class="oj-btn ${tem ? "ok" : "falta"}" data-oj-abrir="${esc(r.chave)}" title="${esc(tem ? `${o.justificativa}${o.justificativa_detalhe ? " — " + o.justificativa_detalhe : ""}${o.obs ? "\nOBS: " + o.obs : ""}` : "Falta a justificativa de produtividade de hoje — clique para anotar")}">${tem ? `✔ ${esc(String(o.justificativa).split(" / ")[0])}` : "Justificar"}</button>`;
+        };
+        const nOrigemOs = x => new Set(x.blocos.filter(b => b.info.origem === "os").map(b => String(b.id))).size;
+        const tagOrigem = n => n ? `<span class="op-orig" title="Técnico tirado do colaborador da OS (sem deslocamento nem execução registrados no nome dele) — pode ser fechamento interno">${n} pela OS</span>` : "";
         const htmlGrupo = gi => {
             const lista = tecs.filter(x => x.gi === gi).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-            const g = gi >= 0 ? gruposHoje()[gi] : { nome: "Fora dos grupos", responsavel: "técnicos/terceiras sem grupo cadastrado" };
+            const g = gi >= 0 ? gruposHoje()[gi] : gi === GI_SEMTEC ? { nome: SEMTEC, responsavel: "OS do dia em que o IXC não mostra técnico (nem deslocamento, execução ou colaborador da OS)" }
+                : { nome: "Fora dos grupos", responsavel: "técnicos/terceiras sem grupo cadastrado" };
             const c = opConta(lista.flatMap(x => x.blocos));
             const tot = c.total || 1;
-            const barra = ["fin", "fin-over", "exec", "desloc", "interr", "atras", "prev"].map(s => c[s] ? `<i class="${OP_SIT[s][1]}" style="width:${c[s] / tot * 100}%" title="${OP_SIT[s][0]}: ${c[s]}"></i>` : "").join("");
+            const barra = ["fin", "fin-over", "exec", "desloc", "interr", "reag", "atras", "prev"].map(s => c[s] ? `<i class="${OP_SIT[s][1]}" style="width:${c[s] / tot * 100}%" title="${OP_SIT[s][0]}: ${c[s]}"></i>` : "").join("");
             const linhas = lista.map(x => {
                 const cx = opConta(x.blocos), ag = opAgora(x), ini = x.blocos.find(b => b.tipo === "os");
                 const ob = obsOk && x.t && est.obs ? est.obs.get(chaveTec(x.t)) : null;
+                const r = op.ultProd.get(ojChave(x)), nf = new Set(x.blocos.filter(b => b.naoFeito).map(b => String(b.id))).size;
                 return `<tr class="${op.tec === x.chave ? "on" : ""}" data-op-tec="${esc(x.chave)}" title="Ver as OS deste técnico na lista completa">
-                  <td><b>${esc(x.nome)}</b>${x.gi >= 0 && emprestadoDe(gruposHoje()[x.gi], x.t) ? ` <span class="acp-cob-tag" title="Cobertura de hoje">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(gruposHoje()[x.gi], x.t).de))}</span>` : ""}<div class="acp-suave">${esc([x.cidade, x.t && x.t.equipe].filter(Boolean).join(" · "))}</div>${ob ? `<div class="op-obs">📝 ${esc(ob.texto)}</div>` : ""}</td>
+                  <td><b>${esc(x.nome)}</b>${x.gi >= 0 && emprestadoDe(gruposHoje()[x.gi], x.t) ? ` <span class="acp-cob-tag" title="Cobertura de hoje">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(gruposHoje()[x.gi], x.t).de))}</span>` : ""} ${btnOj(x)}<div class="acp-suave">${esc([x.cidade, x.t && x.t.equipe].filter(Boolean).join(" · "))} ${tagOrigem(nOrigemOs(x))}</div>${ob ? `<div class="op-obs">📝 ${esc(ob.texto)}</div>` : ""}</td>
                   <td><span class="op-agora ${ag.cls}">${esc(ag.txt)}</span></td>
                   <td class="op-n">${ini ? hora(ini.ini) : "—"}</td>
                   <td class="op-n"><b>${cx.final}</b>${cx.final ? `<div class="acp-suave">${cx.fin} no tempo${cx["fin-over"] ? ` · <span class="op-over">${cx["fin-over"]} passou</span>` : ""}</div>` : ""}</td>
                   <td class="op-n">${cx.exec + cx.desloc || "—"}</td>
-                  <td class="op-n">${cx.interr ? `<span class="op-interr">${cx.interr}</span>` : "—"}</td>
+                  <td class="op-n">${cx.interr + cx.reag ? `<span class="op-interr">${cx.interr + cx.reag}</span>` : "—"}</td>
                   <td class="op-n">${cx.prev + cx.atras ? `${cx.prev + cx.atras}${cx.atras ? `<div class="op-atras">${cx.atras} atrasada${cx.atras > 1 ? "s" : ""}</div>` : ""}` : "—"}</td>
+                  <td class="op-n">${nf ? `<span class="op-nf-n">${nf}</span>` : "—"}</td>
+                  <td class="op-n">${r && r.cap.v ? `<span class="op-pg"><b class="p">${pctTxt(r.prodPct)}</b> · <b class="g">${pctTxt(r.geralPct)}</b></span>` : "—"}</td>
                 </tr>`;
             }).join("");
-            return `<div class="acp-card op-grupo">
+            return `<div class="acp-card op-grupo${gi === GI_SEMTEC ? " op-semtec" : ""}">
                 <div class="op-grupo-topo">
-                  <div><b class="op-grupo-nome">${esc(g.nome)}</b> <span class="acp-suave">${esc(g.responsavel || "")} · ${lista.length} técnico${lista.length === 1 ? "" : "s"}</span></div>
-                  <div class="op-mini"><span><b>${c.final}</b> finalizadas</span><span class="fin"><b>${c.fin}</b> no tempo</span><span class="over"><b>${c["fin-over"]}</b> passaram</span><span class="exec"><b>${c.exec + c.desloc}</b> em campo</span><span class="interr"><b>${c.interr}</b> não concluídas</span><span class="prev"><b>${c.prev + c.atras}</b> faltam</span></div>
+                  <div><b class="op-grupo-nome">${esc(g.nome)}</b> <span class="acp-suave">${esc(g.responsavel || "")}${gi === GI_SEMTEC ? "" : ` · ${lista.length} técnico${lista.length === 1 ? "" : "s"}`}</span></div>
+                  <div class="op-mini"><span><b>${c.final}</b> finalizadas</span><span class="fin"><b>${c.fin}</b> no tempo</span><span class="over"><b>${c["fin-over"]}</b> passaram</span><span class="exec"><b>${c.exec + c.desloc}</b> em campo</span><span class="interr"><b>${c.interr + c.reag}</b> não concluídas / reagendadas</span><span class="prev"><b>${c.prev + c.atras}</b> faltam</span></div>
                 </div>
                 ${gi >= 0 ? htmlAvisoCob(g) : ""}
                 <div class="op-barra">${barra}</div>
                 <div class="acp-tab-wrap"><table class="acp-tab op-tab">
-                  <thead><tr><th>Técnico</th><th>Como está agora</th><th>Começou</th><th>Finalizadas</th><th>Em campo</th><th>Não concluídas</th><th>Faltam</th></tr></thead>
-                  <tbody>${linhas || `<tr><td colspan="7" class="acp-suave">Nenhum técnico neste recorte.</td></tr>`}</tbody>
+                  <thead><tr><th>Técnico</th><th>Como está agora</th><th>Começou</th><th>Finalizadas</th><th>Em campo</th><th>Não concl. / reag.</th><th>Faltam</th><th title="Não feitas hoje (regra no alerta acima)">Não feitas</th><th title="Produtividade produtiva · geral (detalhe em Produtividade do dia)">Produtiva · Geral</th></tr></thead>
+                  <tbody>${linhas || `<tr><td colspan="9" class="acp-suave">Nenhum técnico neste recorte.</td></tr>`}</tbody>
                 </table></div>
               </div>`;
         };
+
+        // 10/12 (tarefa 98): alerta do que não foi feito hoje — contador + lista por técnico
+        const nfPor = tecs.map(x => { const vist = new Set(); return { x, os: x.blocos.filter(b => b.naoFeito && !vist.has(String(b.id)) && vist.add(String(b.id))) }; }).filter(r => r.os.length)
+            .sort((a, b) => b.os.length - a.os.length || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
+        const nfIds = new Set(nfPor.flatMap(r => r.os.map(b => String(b.id))));
+        const nfConta = s => new Set(nfPor.flatMap(r => r.os.filter(b => s.includes(b.sit)).map(b => String(b.id)))).size;
+        const nfTxt = b => b.sit === "atras" ? `atrasada${b.tipo === "reag" ? " (reagendada p/ hoje)" : ""}` : b.sit === "interr" ? `não concluída${b.motivo ? ": " + b.motivo : b.perf ? " · " + b.perf.replace(/^↺\s*não concluída · /, "") : ""}`
+            : b.sit === "reag" ? `reagendada${b.motivo ? ": " + b.motivo : ""}` : OP_SIT[b.sit] ? OP_SIT[b.sit][0].toLowerCase() : b.sit;
+        const htmlAlerta = `<div class="acp-card op-alerta ${nfIds.size ? "tem" : ""}" id="opAlerta">
+            <div class="op-lista-topo">
+              <b>Não feito hoje <span class="op-alerta-n">${nfIds.size}</span> OS</b>
+              <span class="op-mini"><span class="atras"><b>${nfConta(["atras"])}</b> atrasadas (não iniciadas)</span><span class="interr"><b>${nfConta(["interr"])}</b> não concluídas</span><span class="interr"><b>${nfConta(["reag"])}</b> reagendadas sem visita</span>${fimDia ? `<span class="prev"><b>${nfConta(["prev", "exec", "desloc"])}</b> ficaram para trás</span>` : ""}</span>
+              ${nfIds.size ? `<button type="button" class="acp-btn" data-op-sit="naofeito">Ver na lista completa</button>` : ""}
+            </div>
+            <p class="acp-suave op-regra">Regra: OS que estava na agenda de hoje e não foi finalizada. ${fimDia ? `Depois das ${OP_FIM_DIA}h conta <b>tudo</b> o que não foi finalizado (inclusive o que ainda está em campo ou previsto).` : `Até as ${OP_FIM_DIA}h contam só as que já passaram do ponto: <b>atrasada</b> (horário agendado passou e não começou), <b>não concluída</b> (visitou e saiu sem fechar) e <b>reagendada</b> (estava para hoje e foi para outro dia). Em campo e previstas para mais tarde ainda não contam; depois das ${OP_FIM_DIA}h tudo o que não foi finalizado entra.`} OS finalizada por qualquer técnico hoje sai do alerta.</p>
+            ${nfPor.length ? `<div class="op-nf-lista">${nfPor.map(r => `<div class="op-nf-tec"><button type="button" class="op-prod-x" data-op-tec="${esc(r.x.chave)}">${esc(r.x.nome)}</button> <span class="acp-suave">${esc(r.x.grupo)}</span> <b class="op-nf-n">${r.os.length}</b>
+                <div class="op-nf-os">${r.os.map(b => `<a href="#" data-op-os="${esc(b.id)}" class="op-nf-chip ${OP_SIT[b.sit] ? OP_SIT[b.sit][1] : ""}" title="${esc(`${b.info.cliente || ""} · ${tlCurto(b.info.assunto || b.a || "")}`)}">${esc(b.id)} <small>${esc(nfTxt(b))}</small></a>`).join("")}</div></div>`).join("")}</div>`
+                : `<p class="acp-suave">Nada em atraso neste recorte.</p>`}
+          </div>`;
+
+        // 10/12 (tarefa 98): produtividade produtiva × geral + justificativa obrigatória por técnico
+        const somaCap = prodLinhas.reduce((s, r) => s + (r.cap.v || 0), 0), somaFinDia = prodLinhas.reduce((s, r) => s + r.d.fin, 0);
+        const somaGer = prodLinhas.reduce((s, r) => s + r.ger, 0), somaAg = prodLinhas.reduce((s, r) => s + r.d.agenda, 0);
+        const pTot = somaCap ? Math.round(somaFinDia / somaCap * 100) : null, gTot = somaCap ? Math.round(somaGer / somaCap * 100) : null;
+        const barraPct = (v, cls) => `<span class="op-pbar ${cls}"><i style="width:${Math.min(100, v || 0)}%"></i>${v > 100 ? `<em title="acima da capacidade"></em>` : ""}</span><b class="op-pnum ${cls}">${pctTxt(v)}</b>`;
+        const listaOs = (arr, f) => arr.length ? arr.map(b => `<a href="#" data-op-os="${esc(b.id)}">${esc(b.id)}</a>${f ? ` <span class="acp-suave">${esc(f(b))}</span>` : ""}`).join(" · ") : `<span class="acp-suave">—</span>`;
+        const detalhe = r => `<tr class="op-det"><td colspan="10"><div class="op-det-in">
+              <div><b>Produtiva</b> = finalizadas ÷ capacidade = ${r.d.fin} ÷ ${r.cap.v} = <b>${pctTxt(r.prodPct)}</b> · <b>Geral</b> = (finalizadas + reagendadas/não concluídas) ÷ capacidade = (${r.d.fin} + ${r.d.naofeita}) ÷ ${r.cap.v} = <b>${pctTxt(r.geralPct)}</b> <span class="acp-suave">· capacidade: ${esc(r.cap.fonte)}</span></div>
+              <div><span class="op-sit fin">Finalizadas ${r.d.fin}</span> ${listaOs(r.d.os.fin)}</div>
+              <div><span class="op-sit interr">Reagendadas / não concluídas ${r.d.naofeita}</span> ${listaOs(r.d.os.naofeita, b => b.motivo || (b.perf || "").replace(/^↺\s*/, ""))}</div>
+              <div><span class="op-sit exec">Em campo ${r.d.campo}</span> ${listaOs(r.d.os.campo)}</div>
+              <div><span class="op-sit atras">Atrasadas ${r.d.atras}</span> ${listaOs(r.d.os.atras, b => b.ini ? "agenda " + hora(b.ini) : "")} <span class="op-sit">Previstas ${r.d.prev}</span> ${listaOs(r.d.os.prev, b => hora(b.ini))}</div>
+            </div></td></tr>`;
+        const prodOrd = [...prodLinhas].sort((a, b) => ordemGi(a.x.gi) - ordemGi(b.x.gi) || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
+        const htmlProdDia = `<div class="acp-card" id="opProdDia">
+            <div class="op-lista-topo">
+              <b>Produtividade do dia — produtiva × geral</b>
+              <span class="op-tot">Total: <span class="p">Produtiva <b>${pctTxt(pTot)}</b></span> <span class="acp-suave">(${somaFinDia} ÷ ${somaCap})</span> · <span class="g">Geral <b>${pctTxt(gTot)}</b></span> <span class="acp-suave">(${somaGer} ÷ ${somaCap}) · ${somaAg} OS na agenda · ${prodLinhas.length} técnicos</span></span>
+              <span class="op-semjust ${semJust.length ? "falta" : "ok"}" title="${esc(semJust.map(r => r.x.nome).join(", "))}">${semJust.length ? `<b>${semJust.length}</b> de ${prodLinhas.length} sem justificativa` : "Todos justificados"}</span>
+              <button type="button" class="acp-copiar" data-oj-csv>Baixar planilha do dia (CSV)</button>
+            </div>
+            ${est.oj && !est.oj.tabela ? `<div class="oj-aviso">Tabela <b>obs_tecnico_dia</b> ainda não criada no Supabase (database/obs_tecnico_dia.sql).${LOCAL ? " Modo teste: as justificativas ficam só neste navegador." : " As justificativas não podem ser salvas até criar a tabela."}</div>` : ""}
+            ${est.oj && est.oj.erro ? `<div class="oj-aviso">Não consegui ler as justificativas: ${esc(est.oj.erro)}</div>` : ""}
+            <div class="acp-tab-wrap"><table class="acp-tab op-tab op-prodtab">
+              <thead><tr><th>Técnico</th><th>Na agenda</th><th>Finalizadas</th><th>Reag. / não concl.</th><th>Atrasadas / pendentes</th><th>Capacidade</th><th>Produtiva</th><th>Geral</th><th>Justificativa</th><th></th></tr></thead>
+              <tbody>${prodOrd.map(r => `<tr class="${op.det === r.chave ? "on" : ""}" data-op-det="${esc(r.chave)}" title="Clique para ver o detalhe">
+                  <td><b>${esc(r.x.nome)}</b><div class="acp-suave">${esc([r.x.grupo, r.x.cidade, r.fora].filter(Boolean).join(" · "))}</div></td>
+                  <td class="op-n">${r.d.agenda}</td><td class="op-n"><b>${r.d.fin}</b></td><td class="op-n">${r.d.naofeita || "—"}</td>
+                  <td class="op-n">${r.d.atras + r.d.prev + r.d.campo || "—"}${r.d.atras ? `<div class="op-atras">${r.d.atras} atrasada${r.d.atras > 1 ? "s" : ""}</div>` : ""}</td>
+                  <td class="op-n" title="${esc(r.cap.fonte)}">${r.cap.v}</td>
+                  <td class="op-pcel">${r.cap.v ? barraPct(r.prodPct, "p") : "—"}</td><td class="op-pcel">${r.cap.v ? barraPct(r.geralPct, "g") : "—"}</td>
+                  <td class="op-just">${ojTem(r.chave) ? `<span>${esc(ojReg(r.chave).justificativa)}</span>${ojReg(r.chave).obs ? `<div class="acp-suave">${esc(String(ojReg(r.chave).obs).slice(0, 80))}</div>` : ""}` : `<span class="op-falta">sem justificativa</span>`}</td>
+                  <td>${btnOj(r.x)}</td>
+                </tr>${op.det === r.chave ? detalhe(r) : ""}`).join("") || `<tr><td colspan="10" class="acp-suave">Nenhum técnico neste recorte.</td></tr>`}</tbody>
+            </table></div>
+            <p class="acp-suave" style="margin:8px 2px 0;font-size:.8rem"><b>Produtiva</b> = OS finalizadas ÷ capacidade do técnico. <b>Geral</b> = (finalizadas + reagendadas/não concluídas — o que estava na agenda dele e teve desfecho, ex.: chuva, cliente ausente) ÷ capacidade. Capacidade = OS/dia da Escala › Capacidade (valor do técnico, senão o padrão da situação dele na escala de hoje: manutenção ${(est.capCfg || { padrao: CAP_PADRAO }).padrao.manutencao}, instalação ${(est.capCfg || { padrao: CAP_PADRAO }).padrao.instalador}); em dupla a capacidade conta uma vez, no técnico que leva as OS. Mesmo recorte e mesma regra de OS de campo das tabelas. Total = soma das finalizadas ÷ soma das capacidades. A justificativa é obrigatória para todos os técnicos do dia (de férias/folga/atestado sem OS ficam fora) — mesmo que seja "técnico ruim".</p>
+          </div>`;
 
         // 03/12: produtividade de hoje (média por técnico, sempre a média geral do recorte; sem média por cidade) — só OS finalizadas por técnico × a média (mesmo recorte de cidade/grupo/assunto)
         // conta OS distintas: OS reaberta e finalizada de novo no mesmo dia (2 visitas "finalizada") vale 1
@@ -1495,7 +1910,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         const rompPor = new Map(); cls_.romp.forEach(({ x, b }) => { const r = rompPor.get(x.chave) || rompPor.set(x.chave, { x, blocos: [] }).get(x.chave); r.blocos.push(b); });
         const tecsLista = [...tecs, ...extraLista(cls_.infra, "Infraestrutura de Rede"), ...extraLista([...rompPor.values()], "Rompimentos"), ...extraLista(cls_.sup, NOME_SUP)];
         const base = tecsLista.filter(x => !op.tec || x.chave === op.tec).flatMap(x => x.blocos.map(b => ({ x, b })))
-            .filter(({ x, b }) => passaSit(b.sit) && (!bq || norm(`${b.id} ${b.info.cliente} ${b.info.bairro} ${b.info.assunto} ${b.info.diag} ${x.nome}`).includes(bq)));
+            .filter(({ x, b }) => passaSit(b.sit, b) && (!bq || norm(`${b.id} ${b.info.cliente} ${b.info.bairro} ${b.info.assunto} ${b.info.diag} ${x.nome}`).includes(bq)));
         // 03/12: filtro de diagnóstico (opções = diagnósticos da lista já filtrada pelos outros campos)
         const diags = new Map(); let semDiag = 0;
         base.forEach(({ b }) => { if (b.info.diag) { const k = norm(b.info.diag); diags.set(k, { nome: b.info.diag, n: ((diags.get(k) || {}).n || 0) + 1 }); } else semDiag++; });
@@ -1524,10 +1939,10 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
                     <td>${esc(b.info.cliente || "—")}</td>
                     <td>${esc(b.info.cidade || "—")}${b.info.bairro ? `<div class="acp-suave">${esc(b.info.bairro)}</div>` : ""}</td>
                     <td class="acp-assunto">${esc(tlCurto(b.info.assunto || b.a))}</td>
-                    <td>${esc(x.nome)}<div class="acp-suave">${esc(x.grupo)}</div></td>
-                    <td>${opChip(b.sit)}${b.perf && b.sit === "interr" ? `<div class="acp-suave">${esc(b.perf.replace(/^↺\s*/, ""))}</div>` : ""}</td>
+                    <td>${esc(x.nome)}${b.info.origem === "os" ? ` ${tagOrigem(1).replace(">1 pela OS<", ">pela OS<")}` : ""}<div class="acp-suave">${esc(x.grupo)}</div></td>
+                    <td>${opChip(b.sit)}${b.naoFeito ? ` <span class="op-nf-mark" title="Não feita hoje">não feita</span>` : ""}${b.perf && (b.sit === "interr" || b.tipo === "reag") ? `<div class="acp-suave">${esc(b.perf.replace(/^↺\s*/, ""))}</div>` : ""}${b.motivo ? `<div class="op-motivo">${esc(b.motivo)}</div>` : ""}</td>
                     <td class="op-diag">${b.info.diag ? esc(b.info.diag) : `<span class="acp-suave">—</span>`}</td>
-                    <td class="acp-hora">${b.tipo === "os" ? (b.fim ? hora(b.fim) : "—") : ""}</td>
+                    <td class="acp-hora">${b.tipo === "os" ? (b.fim ? hora(b.fim) : "—") : b.tipo === "reag" && b.novaAgenda ? `<span class="acp-suave">nova data ${b.novaAgenda.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</span>` : ""}</td>
                     <td class="op-n">${dur != null ? `${dur} min<div class="acp-suave">esperado ${b.exp}</div>` : b.tipo === "prev" ? `<span class="acp-suave">esperado ${b.exp}</span>` : ""}</td>
                   </tr>`;
               }).join("") || `<tr><td colspan="10" class="acp-suave">Nenhuma OS neste filtro.</td></tr>`}</tbody>
@@ -1539,7 +1954,7 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             <div class="acp-topo-esq">
               <div class="op-filtros">
                 <select class="acp-sel" data-op-cidade aria-label="Cidade"><option value="">Todas as cidades</option>${cidades.map(c => `<option ${norm(c) === norm(op.cidade) ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
-                <select class="acp-sel" data-op-grupo aria-label="Grupo"><option value="">Todos os grupos</option>${gruposHoje().map((g, i) => `<option value="${i}" ${op.grupo === String(i) ? "selected" : ""}>${esc(g.nome)} — ${esc(g.responsavel || "")}</option>`).join("")}<option value="-1" ${op.grupo === "-1" ? "selected" : ""}>Fora dos grupos</option></select>
+                <select class="acp-sel" data-op-grupo aria-label="Grupo"><option value="">Todos os grupos</option>${gruposHoje().map((g, i) => `<option value="${i}" ${op.grupo === String(i) ? "selected" : ""}>${esc(g.nome)} — ${esc(g.responsavel || "")}</option>`).join("")}<option value="-1" ${op.grupo === "-1" ? "selected" : ""}>Fora dos grupos</option><option value="${GI_SEMTEC}" ${op.grupo === String(GI_SEMTEC) ? "selected" : ""}>${SEMTEC}</option></select>
                 <select class="acp-sel" data-op-assunto aria-label="Assunto"><option value="">Todos os assuntos</option>
                   ${assuntosOpc.grupos.length ? `<optgroup label="Grupos de assunto">${assuntosOpc.grupos.map(([g, n]) => `<option value="g:${esc(g)}" ${op.assunto === "g:" + g ? "selected" : ""}>${esc(g)} (${n})</option>`).join("")}</optgroup>` : ""}
                   <optgroup label="Assuntos">${assuntosOpc.assuntos.map(a => `<option value="a:${esc(a.nome)}" ${op.assunto === "a:" + a.nome ? "selected" : ""}>${esc(tlCurto(a.nome))} (${a.n})</option>`).join("")}</optgroup>
@@ -1553,16 +1968,21 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             </div>
           </div>
           <div class="acp-kpis">
-            ${kpi("Técnicos com OS hoje", `${comOs}<small> / ${tecs.length}</small>`)}
+            ${kpi("Técnicos com OS hoje", `${comOs}<small> / ${tecs.filter(ehReal).length}</small>`)}
+            ${kpi("OS do dia", new Set(tecs.flatMap(x => x.blocos.map(b => String(b.id)))).size, "", "Todas as OS do dia no recorte: finalizadas, em campo, agendadas ainda não iniciadas, reagendadas e não concluídas (inclusive Sem técnico)")}
             ${kpi("Finalizadas", k.final, "prim")}
             ${kpi("No tempo", `${k.fin}${k.final ? `<small> ${pct}%</small>` : ""}`, "ok")}
             ${kpi("Passaram do tempo", k["fin-over"], k["fin-over"] ? "alerta" : "")}
             ${kpi("Em campo agora", k.exec + k.desloc, "", `${k.exec} em execução · ${k.desloc} em deslocamento`)}
-            ${kpi("Não concluídas", k.interr, k.interr ? "aviso" : "", "Visitas que terminaram sem fechar (reagendada, encaminhada ou outro técnico assumiu)")}
+            ${kpi("Não concl. / reagendadas", k.interr + k.reag, k.interr + k.reag ? "aviso" : "", `${k.interr} visitas que terminaram sem fechar (reagendada, encaminhada ou outro técnico assumiu) · ${k.reag} reagendadas sem visita`)}
+            ${kpi("Não feito hoje", nfIds.size, nfIds.size ? "aviso" : "ok", "Regra no quadro Não feito hoje, logo abaixo")}
+            ${kpi("Sem justificativa", `${semJust.length}<small> / ${prodLinhas.length}</small>`, semJust.length ? "aviso" : "ok", "Técnicos do dia sem a justificativa de produtividade (botão Justificar)")}
             ${kpi("Faltam", k.prev + k.atras, "", `${k.prev} previstas · ${k.atras} atrasadas (a agenda passou e não começou)`)}
             ${kpi("Fora da média", cls_.infra.length + cls_.sup.length + cls_.romp.length, "", `Infraestrutura de Rede: ${cls_.infra.length} técnico(s) · Rompimentos: ${cls_.romp.length} OS · ${NOME_SUP}: ${cls_.sup.length} — veja abaixo da Produtividade de hoje`)}
             ${kpi("Sem movimento", semMov, semMov ? "alerta" : "", "Técnicos dos grupos sem nenhuma OS iniciada hoje")}
           </div>
+          ${htmlAlerta}
+          ${htmlProdDia}
           ${gruposVis.map(htmlGrupo).join("") || `<div class="acp-card acp-vazio">Nenhum técnico nesta cidade/grupo.</div>`}
           ${htmlProd}
           ${htmlLista}`;
@@ -1574,7 +1994,10 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         on("[data-op-cidade]", "change", e => { op.cidade = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-grupo]", "change", e => { op.grupo = e.target.value; op.tec = ""; opRender(); });
         on("[data-op-assunto]", "change", e => { op.assunto = e.target.value; op.tec = ""; opRender(); });
-        on("[data-op-sit]", "click", e => { op.sit = e.currentTarget.dataset.opSit; opRender(); });
+        on("[data-op-sit]", "click", e => {
+            op.sit = e.currentTarget.dataset.opSit; const doAlerta = !!e.currentTarget.closest("#opAlerta"); opRender();
+            if (doAlerta) $("opLista")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
         on("[data-op-diag]", "change", e => { op.diag = e.target.value; opRender(); });
         on("[data-op-tec]", "click", e => {
             const k = e.currentTarget.dataset.opTec; op.tec = !k || op.tec === k ? "" : k; opRender();
@@ -1585,11 +2008,15 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
             if (typeof tlAbrirOs === "function") tlAbrirOs(e.currentTarget.dataset.opOs, { ...est.tl.dados, linhasOs: est.linhasOs || est.tl.dados.linhasOs });
         });
         on("[data-op-recarregar]", "click", async () => { est.tl = null; opRender(); await opCarregar(true); });
+        // 10/12 (tarefa 98): pop-up de OBS/justificativa, detalhe da produtividade e planilha do dia
+        on("[data-oj-abrir]", "click", e => { e.stopPropagation(); ojAbrir(e.currentTarget.dataset.ojAbrir); });
+        on("[data-op-det]", "click", e => { if (e.target.closest("a,button")) return; const k = e.currentTarget.dataset.opDet; op.det = op.det === k ? "" : k; opRender(); });
+        on("[data-oj-csv]", "click", () => ojCsv(op.ultProdLista || []));
         on("[data-op-csv]", "click", () => {
             const cel = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
-            const cab = ["Início", "OS", "Cliente", "Cidade", "Bairro", "Assunto", "Técnico", "Grupo", "Situação", "Diagnóstico", "Fim", "Esperado (min)"];
-            const l = (op.ultimaLista || []).map(({ x, b }) => [hora(b.ini), b.id, b.info.cliente, b.info.cidade, b.info.bairro, tlCurto(b.info.assunto || b.a), x.nome, x.grupo,
-                OP_SIT[b.sit] ? OP_SIT[b.sit][0] : b.sit, b.info.diag, b.tipo === "os" && b.fim ? hora(b.fim) : "", b.exp].map(cel).join(";"));
+            const cab = ["Início", "OS", "Cliente", "Cidade", "Bairro", "Assunto", "Técnico", "Origem do técnico", "Grupo", "Situação", "Não feita hoje", "Motivo", "Diagnóstico", "Fim", "Esperado (min)"];
+            const l = (op.ultimaLista || []).map(({ x, b }) => [hora(b.ini), b.id, b.info.cliente, b.info.cidade, b.info.bairro, tlCurto(b.info.assunto || b.a), x.nome, b.info.origem || "", x.grupo,
+                OP_SIT[b.sit] ? OP_SIT[b.sit][0] : b.sit, b.naoFeito ? "sim" : "", b.motivo || (b.perf || "").replace(/^↺\s*/, ""), b.info.diag, b.tipo === "os" && b.fim ? hora(b.fim) : "", b.exp].map(cel).join(";"));
             const a = document.createElement("a");
             a.href = URL.createObjectURL(new Blob(["﻿" + [cab.join(";"), ...l].join("\r\n")], { type: "text/csv;charset=utf-8" }));
             a.download = `Operação hoje ${isoDia(new Date())}.csv`; a.click();
@@ -1607,7 +2034,12 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
         if (forcar === "tl") { if (nova) opRender(); return; }
         opRender();
         if (est.diaOffset === 0 && est.obsDia !== isoDia(new Date())) { await carregarObs(); opRender(); }
-        if (forcar || !est.cache || Date.now() - est.cache.lidoEm > 120000) { await carregarOs(!!forcar); opRender(); }
+        // 10/12 (tarefa 98): justificativas do dia + capacidade + escala (leituras pequenas; escala usa o cache da aba Escala)
+        const hoje = isoDia(new Date());
+        if (!est.oj || est.oj.dia !== hoje || !est.capCfg || est.capCfgDia !== hoje || est.escDia !== hoje) {
+            await Promise.all([ojCarregar(false), opCarregarCap(), carregarEscalaGrupo()]); opRender();
+        }
+        if (forcar || !est.cache || Date.now() - est.cache.lidoEm > 120000) { if (forcar === true) await ojCarregar(true); await carregarOs(!!forcar); opRender(); }
     }
     async function renderizarOperacaoHoje() {
         const alvo = $("opHojeConteudo");
