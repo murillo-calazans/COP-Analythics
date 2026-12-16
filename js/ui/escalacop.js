@@ -238,6 +238,15 @@
     const sw = (id, rot, on) => `<div class="toggle-row"><label for="${id}">${rot}</label><label class="switch"><input type="checkbox" id="${id}"${on ? " checked" : ""}><span class="slider"></span></label></div>`;
     function abrirModal(html, salvar) {
         $("ecModal").innerHTML = `<div class="modal-overlay"><div class="modal">${html}<div class="modal-actions"><button class="btn" id="mCancelar">Cancelar</button><button class="btn prim" id="mSalvar">Salvar</button></div></div></div>`;
+        // 16/12: dentro do iframe (que tem a altura da página toda) "position:fixed" centraliza a janela no meio do iframe,
+        // longe de onde a pessoa está olhando; põe a janela na parte do iframe que está visível na tela
+        if (EMBUTIDA) try {
+            const r = window.frameElement.getBoundingClientRect(), vh = window.parent.innerHeight;
+            const topo = Math.max(0, -r.top), alt = Math.max(300, vh - Math.max(0, r.top));
+            const ov = document.querySelector("#ecModal .modal-overlay");
+            Object.assign(ov.style, { position: "absolute", top: topo + "px", bottom: "auto", height: alt + "px" });
+            ov.querySelector(".modal").style.maxHeight = Math.round(alt * 0.92) + "px";
+        } catch { }
         const fechar = () => { $("ecModal").innerHTML = ""; };
         $("mCancelar").onclick = fechar;
         $("mSalvar").onclick = async () => { try { await salvar(); fechar(); await render(); } catch (e) { alert("Não salvou: " + (e.message || e)); } };
@@ -307,7 +316,7 @@
     async function iniciar() {
         try {
             await carregarBase();
-            if (Q.get("aba") === "escala") est.aba = "escala";
+            if (Q.get("aba") === "escala" || (!MOCK && !est.eu)) est.aba = "escala";   // 16/12: login sem vínculo (ex.: admin) abre direto na Escala do COP
             const m = Q.get("mes"); if (m && /^\d{4}-\d{2}$/.test(m)) est.mes = new Date(+m.slice(0, 4), +m.slice(5) - 1, 1);
             if (MOCK && Q.get("pessoa") && podeEditar()) est.verComo = est.eu && est.eu.id;
             await render();

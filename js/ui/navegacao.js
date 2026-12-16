@@ -177,7 +177,7 @@ window.addEventListener("message", e => {
 function abrirEscalaCop() {
     const f = document.getElementById("escalaCopFrame");
     if (!f) return;
-    if (!f.getAttribute("src")) f.setAttribute("src", "escala-cop.html?v=1");
+    if (!f.getAttribute("src")) f.setAttribute("src", "escala-cop.html?v=2");
 }
 window.addEventListener("message", e => {
     if (e.origin !== location.origin || !e.data || typeof e.data.escalaCopAltura !== "number") return;
