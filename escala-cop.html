@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Meu COP — COP Analytics</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="img/app/favicon-32.png">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&display=swap">
+    <style>
+        :root{--fundo:#f1f5f9;--card:#fff;--elev:#f8fafc;--texto:#0f172a;--suave:#64748b;--borda:#e2e8f0;--prim:#2563eb;--primf:#dbeafe;
+              --ok:#15803d;--okf:#dcfce7;--folga:#475569;--folgaf:#e2e8f0;--ferias:#047857;--feriasf:#d1fae5;--at:#b91c1c;--atf:#fee2e2;--fds:#fff7ed;--fer:#b45309;--ferf:#fef3c7}
+        html[data-tema="dark"]{--fundo:#111827;--card:#1f2937;--elev:#17212b;--texto:#f1f5f9;--suave:#9ca3af;--borda:#2f3b4d;--primf:#1e3a8a;
+              --okf:#14532d;--ok:#86efac;--folgaf:#334155;--folga:#cbd5e1;--feriasf:#064e3b;--ferias:#6ee7b7;--atf:#7f1d1d;--at:#fecaca;--fds:#2a2116;--ferf:#451a03;--fer:#fcd34d}
+        *{box-sizing:border-box;font-family:"Plus Jakarta Sans","Segoe UI",sans-serif}
+        body{margin:0;background:var(--fundo);color:var(--texto)}
+        header{background:#0f172a;color:#fff;padding:14px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+        header h1{font-size:1.1rem;margin:0;flex:1}
+        header a{color:#cbd5e1;font-size:.88rem}
+        main{max-width:1200px;margin:0 auto;padding:20px 16px 60px;display:flex;flex-direction:column;gap:16px}
+        .card{background:var(--card);border:1px solid var(--borda);border-radius:14px;padding:16px 18px}
+        .tit{font-weight:700;font-size:1rem;margin:0 0 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+        .suave{color:var(--suave);font-size:.84rem}
+        .erro{background:var(--atf);color:var(--at);border-radius:10px;padding:9px 12px;font-size:.88rem}
+        .btn{border:1px solid var(--borda);background:var(--card);color:var(--texto);border-radius:999px;padding:6px 14px;font-size:.85rem;cursor:pointer}
+        .btn:hover{border-color:var(--prim);color:var(--prim)}
+        .nav{margin-left:auto;display:flex;gap:6px}
+        .grade2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+        .chips{display:flex;flex-wrap:wrap;gap:8px}
+        .chip{background:var(--primf);border-radius:999px;padding:5px 12px;font-size:.86rem}
+        .chip b{font-weight:700}
+        .tag{font-size:.76rem;font-weight:700;padding:3px 10px;border-radius:999px;white-space:nowrap}
+        .tag.folga{background:var(--folgaf);color:var(--folga)} .tag.ferias{background:var(--feriasf);color:var(--ferias)} .tag.atestado{background:var(--atf);color:var(--at)}
+        .tag.obs,.tag.feriado{background:var(--ferf);color:var(--fer)}
+        .fora{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+        .tabwrap{overflow-x:auto}
+        table.grade{width:100%;border-collapse:separate;border-spacing:3px;font-size:.84rem;min-width:820px}
+        .grade th{font-size:.76rem;color:var(--suave);font-weight:700;padding:6px 4px;text-align:center;vertical-align:top}
+        .grade th:first-child{text-align:left}
+        .grade th small{display:block;font-weight:400}
+        .grade th.hoje{color:var(--prim);box-shadow:inset 0 -3px 0 var(--prim)}
+        .grade th.fds{background:var(--fds);border-radius:8px}
+        .grade td{text-align:center;padding:6px 4px;border-radius:8px;background:var(--elev);color:var(--suave)}
+        .grade td.nome{background:transparent;color:var(--texto);font-weight:600;text-align:left;white-space:nowrap;padding-right:10px}
+        .grade td.trab{background:var(--primf);color:var(--texto)}
+        .grade td.trab small{display:block;color:var(--suave);font-size:.72rem}
+        .grade td.folga{background:var(--folgaf);color:var(--folga);font-weight:700}
+        .grade td.ferias{background:var(--feriasf);color:var(--ferias);font-weight:700}
+        .grade td.atestado{background:var(--atf);color:var(--at);font-weight:700}
+        .grade td.fds.off{background:var(--fds)}
+        .grade td.hoje{outline:2px solid var(--prim);outline-offset:-2px}
+        .obs{display:block;font-size:.68rem;color:var(--fer);font-weight:700;max-width:130px;margin:2px auto 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .dia{border:1px solid var(--borda);border-radius:12px;padding:10px 12px;margin-top:8px}
+        .dia h4{margin:0 0 6px;font-size:.9rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+        .dia ul{list-style:none;margin:0;padding:0;font-size:.88rem}
+        .dia li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-bottom:1px dashed var(--borda)}
+        .dia li:last-child{border-bottom:0}
+        .rodape{font-size:.78rem;color:var(--suave)}
+        /* edição no estilo da escala técnica (escala.html) */
+        .abas{display:flex;gap:8px;flex-wrap:wrap}
+        .aba{border:1px solid var(--borda);background:var(--card);border-radius:999px;padding:7px 16px;font-size:.88rem;cursor:pointer;color:var(--texto)}
+        .aba.ativa{background:#1d3f72;border-color:#1d3f72;color:#fff;font-weight:600}
+        .btn.prim{background:#1d3f72;border-color:#1d3f72;color:#fff;font-weight:600}
+        .editavel td.trab,.editavel td.folga,.editavel td.ferias,.editavel td.atestado,.editavel td.off,.editavel td.outro{cursor:pointer}
+        .editavel td:not(.nome):hover{outline:2px solid #1d3f72;outline-offset:-2px}
+        .editavel td.nome{cursor:pointer;text-decoration:underline dotted}
+        .editavel th[data-dia]{cursor:pointer}
+        .grade td.outro{background:#cffafe;color:#0e7490;font-weight:700}
+        .grade td.excecao{box-shadow:inset 3px 0 0 #1d3f72}
+        .modal-overlay{position:fixed;inset:0;background:rgba(20,24,32,.35);display:flex;align-items:center;justify-content:center;z-index:100}
+        .modal{background:var(--card);color:var(--texto);border-radius:14px;padding:22px 24px;width:400px;max-height:88vh;overflow-y:auto;box-shadow:0 10px 40px rgba(0,0,0,.2)}
+        .modal h3{margin:0 0 4px;font-size:17px} .modal .sub{margin:0 0 16px}
+        .field{margin-bottom:12px} .field label{display:block;font-size:12px;color:var(--suave);margin-bottom:4px;font-weight:600}
+        .field select,.field input{width:100%;padding:7px 9px;border:1px solid var(--borda);border-radius:8px;font-size:14px;background:var(--card);color:var(--texto)}
+        .field-row{display:flex;gap:10px} .field-row .field{flex:1}
+        .toggle-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:13px}
+        .switch{position:relative;display:inline-block;width:38px;height:22px} .switch input{opacity:0;width:0;height:0}
+        .slider{position:absolute;cursor:pointer;inset:0;background:#d3d9e0;border-radius:999px;transition:.15s}
+        .slider:before{content:"";position:absolute;height:16px;width:16px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:.15s}
+        .switch input:checked+.slider{background:#1d3f72} .switch input:checked+.slider:before{transform:translateX(16px)}
+        .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+        .item-ferias{display:flex;justify-content:space-between;align-items:center;background:var(--feriasf);color:var(--ferias);border-radius:8px;padding:6px 10px;font-size:.84rem;margin-bottom:6px}
+        .item-ferias button{border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font-size:.78rem}
+        .vercomo{background:#e0e7ff;color:#1e3a8a;border-radius:10px;padding:8px 12px;font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+        html[data-tema="dark"] .vercomo{background:#1e1b4b;color:#c7d2fe}
+        .faixa{background:#fef9c3;border:1px solid #fde047;color:#713f12;border-radius:10px;padding:9px 12px;font-size:.86rem}
+        h2.secao{font-size:.82rem;margin:8px 0 -6px;color:var(--suave);text-transform:uppercase;letter-spacing:.05em}
+        .ec-embutida body{background:transparent}
+        .ec-embutida header{display:none}
+        .ec-embutida main{max-width:none;padding:0 0 20px}
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Meu COP</h1>
+        <a href="index.html">← COP Analytics</a>
+    </header>
+    <main id="ecConteudo"><div class="card suave">Carregando a escala…</div></main>
+    <div id="ecModal"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.2/dist/umd/supabase.js"
+        integrity="sha384-OUpie84zd1LdwNlK9uJJQRwab0BLqo3eKYKFh7hSVL58FSk7wPp2l0kfUMIIoaQd"
+        crossorigin="anonymous"></script>
+    <script src="js/config/supabase.js"></script>
+    <script src="js/ui/escalacop.js?v=1"></script>
+</body>
+</html>

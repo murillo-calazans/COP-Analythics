@@ -3,6 +3,7 @@ const MODULO_DA_SECAO = {
     "acompanhamento-cop": "cop",
     "operacao-hoje": "cop",
     "tarefas": "cop",
+    "escala-cop": "cop",    // 16/12: Meu COP + Escala do COP (escala-cop.html num iframe, dados no banco: cop_*)
     "folha-ponto": "cop",   // 06/12: folha-ponto.html num iframe — só admin e colaboradores do COP marcados (folha_ponto_colaboradores)
     "clientes-cto": "clientes",
     "alertas": "clientes",
@@ -30,7 +31,7 @@ function podeVerSecao(nome) {
     if (nome === "agenda-agendadas") return abas.includes("agenda-hoje");
     if (nome === "escala-terceiras") return abas.includes("escala-capacidade");
     // 25/11: todo atendente vê o Acompanhamento COP (o conteúdo já vem filtrado pelo grupo do login)
-    if (nome === "acompanhamento-cop" || nome === "operacao-hoje" || nome === "tarefas") return true;
+    if (nome === "acompanhamento-cop" || nome === "operacao-hoje" || nome === "tarefas" || nome === "escala-cop") return true;
     // 01/12: todos veem o Pré-agendamento; só admin/editor alteram (tela + RLS de programacao_propostas)
     if (nome === "agenda-preagendamento") return true;
     return abas.includes(nome);
@@ -127,6 +128,7 @@ function mostrarSecao(nome) {
     if (nome === "operacao-hoje" && typeof renderizarOperacaoHoje === "function") renderizarOperacaoHoje();
     if (nome === "tarefas" && typeof renderizarTarefas === "function") renderizarTarefas();
     if (nome === "folha-ponto") abrirFolhaPonto();
+    if (nome === "escala-cop") abrirEscalaCop();
     if (nome === "agenda-agendadas" && typeof carregarAgendaAgendadas === "function") carregarAgendaAgendadas();
     if (nome === "agenda-preagendamento" && typeof renderizarPreAgendamento === "function") renderizarPreAgendamento();
     if (nome === "agenda-hoje") {
@@ -167,4 +169,18 @@ window.addEventListener("message", e => {
     if (e.origin !== location.origin || !e.data || typeof e.data.folhaPontoAltura !== "number") return;
     const f = document.getElementById("folhaPontoFrame");
     if (f) f.style.height = `${Math.max(400, Math.min(e.data.folhaPontoAltura + 24, 20000))}px`;
+});
+
+// ---------- Meu COP / Escala do COP (16/12/2026) ----------
+// Murillo: "deixar a edição de escala parecida com as da equipe técnica". A tela é a escala-cop.html (mesmo login, mesma
+// origem) num iframe; lê as tabelas cop_* (só logado; admin/editor gravam) e avisa a altura por postMessage.
+function abrirEscalaCop() {
+    const f = document.getElementById("escalaCopFrame");
+    if (!f) return;
+    if (!f.getAttribute("src")) f.setAttribute("src", "escala-cop.html?v=1");
+}
+window.addEventListener("message", e => {
+    if (e.origin !== location.origin || !e.data || typeof e.data.escalaCopAltura !== "number") return;
+    const f = document.getElementById("escalaCopFrame");
+    if (f) f.style.height = `${Math.max(400, Math.min(e.data.escalaCopAltura + 24, 20000))}px`;
 });

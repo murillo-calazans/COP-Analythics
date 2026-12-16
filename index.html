@@ -94,6 +94,10 @@
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
                 Tarefas
             </button>
+            <button data-secao="escala-cop">
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 14h2M14 14h2M8 18h2M14 18h2"/></svg>
+                Meu COP
+            </button>
             <button data-secao="folha-ponto" hidden>
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg>
                 Folha de ponto
@@ -404,6 +408,17 @@
     </section>
 
     <!-- COP > Tarefas (js/ui/tarefas.js, tabela tarefas): admin/editor designam, cada colaborador vê e marca as suas. -->
+    <!-- COP > Meu COP (16/12): escala-cop.html num iframe (js/ui/navegacao.js abrirEscalaCop); escala do COP no banco (cop_colaboradores, cop_escala_dia, cop_dias, cop_ferias). Cada um vê a sua; admin/editor editam a "Escala do COP". -->
+    <section id="secao-escala-cop" class="secao">
+        <div class="dashboard-cabecalho">
+            <div>
+                <h2>Meu COP</h2>
+                <p>Seu horário, folgas, fins de semana e férias, e a escala do COP (admin e editor alteram)</p>
+            </div>
+        </div>
+        <iframe id="escalaCopFrame" title="Meu COP" style="width:100%;height:700px;border:0;display:block"></iframe>
+    </section>
+
     <!-- COP > Folha de ponto (06/12): folha-ponto.html num iframe (js/ui/navegacao.js abrirFolhaPonto); só admin e colaboradores do COP marcados. -->
     <section id="secao-folha-ponto" class="secao">
         <div class="dashboard-cabecalho">
@@ -776,7 +791,7 @@
 <script src="js/services/relatorios.js"></script>
 
 <script src="js/ui/menulateral.js"></script>
-<script src="js/ui/navegacao.js?v=3"></script>
+<script src="js/ui/navegacao.js?v=5"></script>
 <script src="js/ui/menuroda.js"></script>
 <script src="js/ui/buscanav.js"></script>
 <script src="js/ui/login.js?v=2"></script>
