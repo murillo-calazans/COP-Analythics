@@ -14,6 +14,9 @@ async function aovivoMaiorAtualizacao() {
 }
 
 async function aovivoVerificar() {
+    // 04/12 (cota de log do Supabase): aba escondida não consulta; ao voltar para a aba confere na hora (aovivoAoVoltar)
+    if (document.hidden) return;
+    aovivoConferidoEm = Date.now();
     if (typeof atualizarBannerGlobal === "function") atualizarBannerGlobal();
     if (aovivoRodando) return;
     if (APP.status.carregando) return;
@@ -54,8 +57,10 @@ async function iniciarAoVivo() {
     document.addEventListener("visibilitychange", aovivoAoVoltar);
 }
 
+let aovivoConferidoEm = 0;
 function aovivoAoVoltar() {
-    if (document.visibilityState === "visible") aovivoVerificar();
+    // 16/12: troca rápida de aba (menos de 1 min desde a última conferência) não consulta de novo
+    if (document.visibilityState === "visible" && Date.now() - aovivoConferidoEm >= 60000) aovivoVerificar();
 }
 
 function pararAoVivo() {

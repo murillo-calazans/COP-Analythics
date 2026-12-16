@@ -297,11 +297,16 @@ html[data-tema="dark"] .ag-chip.atras{border-color:#7f1d1d;color:#fca5a5}`;
     const esperaLogin = setInterval(() => {
         if (!eu() || typeof supabaseClient === "undefined") return;
         clearInterval(esperaLogin);
+        let conferidoEm = Date.now();
         carregar().then(() => render());
-        setInterval(() => {
+        const atualizar = () => {
+            if (document.hidden) return;            // 16/12 (cota do Supabase): aba escondida não consulta; confere ao voltar
             if (A.editando || (document.activeElement && document.activeElement.closest && document.activeElement.closest(".ag-add"))) return;
+            conferidoEm = Date.now();
             carregar().then(() => render());
-        }, 300000);
+        };
+        setInterval(atualizar, 300000);
+        document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - conferidoEm >= 300000) atualizar(); });
         setInterval(lembretes, 30000);
     }, 1500);
 })();

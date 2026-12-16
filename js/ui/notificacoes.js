@@ -312,9 +312,11 @@ function marcarSinoVisto(cache) {
     atualizarBadgeNotif(0);
 }
 
-let notifUltimoCap = null;
+let notifUltimoCap = null, notifConferidoEm = 0;
 async function notifChecarNovidade() {
     if (typeof supabaseClient === "undefined") return;
+    if (document.hidden) return;            // 04/12 (cota de log): aba escondida não consulta; confere ao voltar
+    notifConferidoEm = Date.now();
     try {
         const { data } = await supabaseClient.from("os_pendentes").select("capturado_em").order("capturado_em", { ascending: false }).limit(1);
         const cap = data && data[0] && data[0].capturado_em;
@@ -468,6 +470,9 @@ function registrarNotificacoes() {
     window.addEventListener("resize", () => { posicionarDockNotif(); posicionarPainelNotif(); });
 
     setInterval(notifChecarNovidade, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && Date.now() - notifConferidoEm >= 5 * 60 * 1000) notifChecarNovidade();
+    });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", registrarNotificacoes);

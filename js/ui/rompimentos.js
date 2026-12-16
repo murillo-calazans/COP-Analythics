@@ -348,9 +348,11 @@ function abrirPopupRompimentos() {
     fundo.querySelector(".ixc-popup-fechar").focus();
 }
 
-let rompUltimoSync = null;
+let rompUltimoSync = null, rompConferidoEm = 0;
 async function rompChecarNovidade() {
     if (typeof supabaseClient === "undefined") return;
+    if (document.hidden) return;            // 04/12 (cota de log): aba escondida não consulta; confere ao voltar
+    rompConferidoEm = Date.now();
     try {
         const { data } = await supabaseClient.from("clientes_offline").select("sincronizado_em").order("sincronizado_em", { ascending: false }).limit(1);
         const s = data && data[0] && data[0].sincronizado_em;
@@ -369,6 +371,9 @@ function registrarRompimentos() {
     if (chip) chip.addEventListener("click", e => { e.stopPropagation(); abrirPopupRompimentos(); });
 
     setInterval(rompChecarNovidade, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && Date.now() - rompConferidoEm >= 5 * 60 * 1000) rompChecarNovidade();
+    });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", registrarRompimentos);

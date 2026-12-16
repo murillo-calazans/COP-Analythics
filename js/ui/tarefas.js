@@ -717,6 +717,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         clearInterval(T.timer);
         T.timer = setInterval(async () => {
             if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); clearInterval(T.chatTimer); return; }
+            if (document.hidden) return;            // 16/12 (cota do Supabase): aba do navegador escondida não consulta
             if (T.retornoAberto || T.form || T.aba === "agenda" || document.activeElement?.dataset?.tfChatIn) return;      // não atrapalha quem está digitando (a agenda se atualiza sozinha)
             await carregar(); render();
         }, 300000);   // 5 min (economia de egress)
@@ -724,16 +725,21 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
     window.renderizarTarefas = renderizarTarefas;
 
     // selo da aba: primeira leitura logo depois do login e depois a cada 5 min
-    let seloTimer = null;
+    let seloTimer = null, seloConferidoEm = 0;
     function seloLoop() {
         if (seloTimer) return;
         const tick = async () => {
             if (!APP?.usuario?.id || typeof supabaseClient === "undefined") return;
+            if (document.hidden) return;            // 16/12 (cota do Supabase): aba escondida não consulta; confere ao voltar
+            seloConferidoEm = Date.now();
             if ($("secao-tarefas")?.classList.contains("ativa")) { await carregar(); if (T.aba !== "agenda") render(); }
             else await carregarLeve();
         };
         const esperaLogin = setInterval(() => { if (APP?.usuario?.id) { clearInterval(esperaLogin); tick(); } }, 1500);
         seloTimer = setInterval(tick, 300000);
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden && seloConferidoEm && Date.now() - seloConferidoEm >= 300000) tick();
+        });
     }
     seloLoop();
 })();
