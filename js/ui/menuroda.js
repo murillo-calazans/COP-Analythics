@@ -66,8 +66,8 @@
         document.body.appendChild(railEl);
         document.body.classList.add("menu-roda-ativa");
 
-        let gearItens = [], gearGo = null;
-        let visAnterior = "", navTimer = null;
+        let gearItens = [], gearGo = null, gearVoltar = null;
+        let visAnterior = "";
 
         // Onde estou: "Módulo › Aba" no cabeçalho.
         const cabLocal = document.createElement("div");
@@ -111,7 +111,11 @@
 
         const temHover = window.matchMedia("(hover: hover)").matches;
         railEl.addEventListener("click", () => { if (!temHover) railEl.classList.add("aberta"); });
-        document.addEventListener("click", e => { if (!railEl.contains(e.target)) railEl.classList.remove("aberta"); });
+        document.addEventListener("click", e => {
+            if (railEl.contains(e.target) || !railEl.classList.contains("aberta")) return;
+            railEl.classList.remove("aberta");
+            if (gearVoltar) gearVoltar();          // 18/12: girou e não abriu → volta ao módulo da página
+        });
 
         // ---------- Engrenagem PRINCIPAL (tela inicial, 23/11) ----------
         // Ao entrar, a engrenagem abre grande no meio da tela e fica girando devagar.
@@ -267,7 +271,7 @@
 
         function construirEngrenagem(ids) {
             gearItens = MODULOS.filter(m => m.id !== "inicio" && ids.indexOf(m.id) >= 0);
-            if (!gearItens.length) { railEl.innerHTML = ""; gearGo = null; return; }
+            if (!gearItens.length) { railEl.innerHTML = ""; gearGo = null; gearVoltar = null; return; }
 
             const gb = `<svg class="gb" viewBox="-120 -120 240 240"><defs><linearGradient id="gearGrad" gradientUnits="userSpaceOnUse" x1="-120" y1="-120" x2="120" y2="120"><stop offset="0" stop-color="#2447a8"/><stop offset="1" stop-color="#0c1630"/></linearGradient></defs><polygon points="${dentesSvg(10)}" fill="url(#gearGrad)" stroke="#ffffff2e" stroke-width="1.5" stroke-linejoin="round"/><circle r="92" fill="none" stroke="#ffffff1f" stroke-width="1.5"/><circle r="78" fill="none" stroke="#ffffff30" stroke-width="1.5" stroke-dasharray="2 6"/><circle r="50" fill="none" stroke="#ffffff1f" stroke-width="1.5"/><circle r="26" fill="#0c1630" stroke="#f5b335" stroke-width="2.5"/></svg>`;
 
@@ -279,7 +283,7 @@
 
             railEl.innerHTML =
                 `<div class="gw"><div class="gb2r">${engrenagemDourada("gearGrad2", 4, 36, "gb2")}</div><div class="gbr">${gb}</div><div class="ring">${arms}</div><div class="pt"></div><button type="button" class="casa" title="Voltar ao centro" aria-label="Voltar ao centro"></button></div>` +
-                `<div class="nm"><b></b><small></small><div class="pn"><button class="pv" aria-label="Módulo anterior">‹</button><button class="nx" aria-label="Próximo módulo">›</button></div><button type="button" class="voltar-centro">⟲ Voltar ao centro</button></div>`;
+                `<div class="nm"><b></b><small></small><div class="pn"><button class="pv" aria-label="Módulo anterior">‹</button><button type="button" class="abrir">Abrir ›</button><button class="nx" aria-label="Próximo módulo">›</button></div><button type="button" class="voltar-centro">⟲ Voltar ao centro</button></div>`;
             railEl.querySelector(".casa").onclick = railEl.querySelector(".voltar-centro").onclick = e => {
                 e.stopPropagation(); railEl.classList.remove("aberta"); mostrarSecao("inicio");
             };
@@ -304,9 +308,25 @@
                 if (navegar) mostrarSecao(entrada(m.id));
             }
 
-            its.forEach((b, k) => b.onclick = () => go(k, true));
-            railEl.querySelector(".pv").onclick = () => go(cur - 1, true);
-            railEl.querySelector(".nx").onclick = () => go(cur + 1, true);
+            // 18/12 (Murillo: "não quero que ao rodar a engrenagem ele já mude de página"): girar (rodinha, ‹ ›, setas)
+            // só move a seleção e mostra nome/descrição. Abre só com ação explícita: clicar/tocar no ícone já
+            // selecionado (o amarelo), "Abrir ›" ou Enter. Ícone não selecionado: 1º clique gira até ele, 2º abre.
+            // No toque, com a engrenagem fechada, o 1º toque só abre a engrenagem.
+            const abrirAtual = () => { railEl.classList.remove("aberta"); mostrarSecao(entrada(gearItens[cur].id)); };
+            its.forEach((b, k) => b.onclick = () => {
+                if (!temHover && !railEl.classList.contains("aberta")) return;   // toque: o clique (no rail) só abre a engrenagem
+                if (k === cur) abrirAtual(); else go(k, false);
+            });
+            railEl.querySelector(".pv").onclick = () => go(cur - 1, false);
+            railEl.querySelector(".nx").onclick = () => go(cur + 1, false);
+            railEl.querySelector(".abrir").onclick = e => { e.stopPropagation(); abrirAtual(); };
+            railEl.addEventListener("keydown", e => {
+                if (e.target.closest && e.target.closest(".voltar-centro,.casa,.abrir,.pv,.nx") && e.key === "Enter") return;   // Enter nesses botões = o próprio botão
+                if (e.key === "Enter" && e.target.classList && e.target.classList.contains("it2")) return;           // Enter no ícone = clique nele (gira ou abre)
+                if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); go(cur + 1, false); }
+                else if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); go(cur - 1, false); }
+                else if (e.key === "Enter") { e.preventDefault(); abrirAtual(); }
+            });
 
             let acc = 0, trava = false;
             railEl.addEventListener("wheel", e => {
@@ -314,9 +334,12 @@
                 if (trava) return;
                 if (Math.abs(acc) >= 40) {
                     go(cur + (acc > 0 ? 1 : -1), false); acc = 0; trava = true; setTimeout(() => { trava = false; }, 170);
-                    clearTimeout(navTimer); const id = gearItens[cur].id; navTimer = setTimeout(() => mostrarSecao(entrada(id)), 240);
                 }
             }, { passive: false });
+            // girou e não abriu: ao recolher a engrenagem, a seleção volta para o módulo da página atual
+            const voltarAoAtual = () => { if (gearGo && ultimoMod) gearGo(ultimoMod); };
+            railEl.addEventListener("mouseleave", () => { if (temHover) voltarAoAtual(); });
+            gearVoltar = voltarAoAtual;
 
             elRing.style.setProperty("--th", "0deg");
 

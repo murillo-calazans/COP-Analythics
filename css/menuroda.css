@@ -87,6 +87,10 @@ body.nao-autenticado .gear-rail{ display:none !important; }
     display:grid; place-items:center;
 }
 .gear-rail .pn button:hover{ border-color:var(--ro-ouro); }
+/* 18/12: girar não abre mais — "Abrir ›" entre as setas abre o módulo selecionado */
+.gear-rail .pn button.abrir{ width:auto; border-radius:999px; padding:0 14px; font-size:13px; font-weight:800;
+    background:var(--ro-ouro); color:#0c1630; border-color:var(--ro-ouro); }
+.gear-rail .pn button.abrir:hover{ filter:brightness(1.06); }
 .gear-rail .it2:focus-visible,.gear-rail .pn button:focus-visible{ outline:2px solid var(--ro-ouro); outline-offset:3px; }
 
 @media (prefers-reduced-motion:reduce){

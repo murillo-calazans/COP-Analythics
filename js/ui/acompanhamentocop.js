@@ -154,9 +154,13 @@
     }
     let efCache = { cfg: null, k: "", v: [] };
     function gruposDoDia(dia) {
-        const k = `${dia}|${est.cobVer || 0}`;
+        const k = `${dia}|${est.cobVer || 0}|${est.escVer || 0}`;
         if (efCache.cfg === est.cfg && efCache.k === k) return efCache.v;
-        const gs = gruposBase().map(g => ({ ...g, tecnicos: [...(g.tecnicos || [])], cidades: [...(g.cidades || [])], setores: [...(g.setores || [])], recebe: [], cede: [] }));
+        // 18/12: infra/supervisores ("Outras atividades" seg–sex na Escala) saem dos grupos; ficam em foraOp para a tela mostrar
+        const gs = gruposBase().map(g => {
+            const tecs = g.tecnicos || [], foraOp = tecs.filter(foraDaOperacao);
+            return { ...g, tecnicos: tecs.filter(t => !foraOp.includes(t)), foraOp, cidades: [...(g.cidades || [])], setores: [...(g.setores || [])], recebe: [], cede: [] };
+        });
         for (const c of est.cob || []) {
             if (!(c.inicio <= dia && dia <= c.fim)) continue;
             const src = gs.find(g => g.nome === c.de), tgt = gs.find(g => g.nome === c.para);
@@ -344,7 +348,7 @@
         const forcar = !!est.escDia;                       // virou o dia com a página aberta: lê de novo
         est.escDia = hoje;
         est.escPromise = carregarEscalaTecnicos(forcar)
-            .then(t => { est.escTechs = Array.isArray(t) ? t : []; est.escSit = null; })
+            .then(t => { est.escTechs = Array.isArray(t) ? t : []; est.escSit = null; est.escVer = (est.escVer || 0) + 1; })
             .catch(e => { console.warn("Acompanhamento COP / escala:", e.message || e); })
             .finally(() => { est.escPromise = null; });
         return est.escPromise;
@@ -358,7 +362,7 @@
             try {
                 for (const d of EscalaDia.montarDia(est.escTechs, diaAlvo())) {
                     const sit = d.resumo && d.resumo.situacao;
-                    lista.push({ nome: d.tech.nome, sit: FORA_ROT[sit] ? sit : null,
+                    lista.push({ nome: d.tech.nome, cidade: d.tech.cidade, sit: FORA_ROT[sit] ? sit : null,
                         ate: sit === "ferias" && /^\d{4}-\d{2}-\d{2}/.test(d.tech.feriasFim || "") ? d.tech.feriasFim : "" });
                 }
             } catch (e) { console.warn("Acompanhamento COP / escala do dia:", e.message || e); }
@@ -366,9 +370,8 @@
         }
         const k = chaveTec(t);
         if (!est.escSit.porTec.has(k)) {
-            const n = semSufixo(t.nome);
-            const outros = new Set(gruposBase().flatMap(x => x.tecnicos || []).filter(o => semSufixo(o.nome) !== n).map(o => semSufixo(o.nome)));
-            const achou = est.escSit.lista.find(x => semSufixo(x.nome) === n) || est.escSit.lista.find(x => mesmoNome(x.nome, t.nome) && !outros.has(semSufixo(x.nome)));
+            const i = casarNaEscala(est.escSit.lista, [t.nome], outrosDosGrupos(t), t.cidade);     // 18/12: casamento por pedaços do nome
+            const achou = i >= 0 ? est.escSit.lista[i] : null;
             est.escSit.porTec.set(k, achou && achou.sit ? { situacao: achou.sit, rot: FORA_ROT[achou.sit], ate: achou.ate } : null);
         }
         return est.escSit.porTec.get(k);
@@ -376,12 +379,14 @@
     const rotFora = f => f ? `${f.rot}${f.ate ? ` até ${dBR(f.ate)}` : ""}` : "";
     function htmlForaHoje(g) {
         const fora = (g.tecnicos || []).map(t => ({ t, f: foraDaEscala(t) })).filter(x => x.f);
-        if (!fora.length) return "";
+        const op = (g.foraOp || []).length ? `<span class="acp-fora-bloco" title="Na Escala têm Outras atividades de segunda a sexta (infra, supervisão): não contam como técnicos do grupo. Para voltar, tire Outras atividades do padrão dele na Escala.">
+            <span class="acp-fora-tag folga">Fora da operação</span> ${g.foraOp.map(t => `<b>${esc(nomeTec(t))}</b>`).join(", ")} <span class="acp-suave">(outras atividades na escala)</span></span>` : "";
+        if (!fora.length) return op ? `<div class="acp-card acp-fora">${op}</div>` : "";
         const bloco = sit => {
             const xs = fora.filter(x => x.f.situacao === sit);
             return xs.length ? `<span class="acp-fora-bloco"><span class="acp-fora-tag ${sit}">${FORA_ROT[sit]}</span> ${xs.map(x => `<b>${esc(nomeTec(x.t))}</b>${x.f.ate ? ` <span class="acp-suave">até ${dBR(x.f.ate)}</span>` : ""}`).join(", ")}</span>` : "";
         };
-        return `<div class="acp-card acp-fora"><span class="acp-fora-tit">${est.diaOffset === 0 ? "Fora hoje" : "Fora neste dia"} <span class="acp-suave">(escala)</span></span>${bloco("ferias")}${bloco("folga")}${bloco("atestado")}</div>`;
+        return `<div class="acp-card acp-fora"><span class="acp-fora-tit">${est.diaOffset === 0 ? "Fora hoje" : "Fora neste dia"} <span class="acp-suave">(escala)</span></span>${bloco("ferias")}${bloco("folga")}${bloco("atestado")}${op}</div>`;
     }
 
     // ---------- tela ----------
@@ -527,6 +532,75 @@
         const x = semSufixo(a).split(/\s+/).filter(Boolean), y = semSufixo(b).split(/\s+/).filter(Boolean);
         return x.length > 0 && y.length > 0 && (x.join(" ") === y.join(" ") || (x[0] === y[0] && x[x.length - 1] === y[y.length - 1]));
     };
+    // 18/12: técnico do grupo (nome completo do IXC) × escala (nome curto: "Kleytton Mendonça", "Edson medeiros", "Ivan").
+    // Antes só nome igual ou 1º+último: 50 dos 65 técnicos internos ficavam sem escala — férias/folga não apareciam e a
+    // capacidade caía no padrão. Ordem: nome igual → todos os pedaços do nome da escala dentro do nome do grupo (o que casa
+    // mais pedaços; empate: na ordem do nome, depois mesma cidade) → 1º+último único → 1º nome único na mesma cidade.
+    const NOME_LIGA = new Set(["de", "da", "do", "das", "dos", "e"]);
+    const pedacosNome = n => semSufixo(n).split(/\s+/).filter(w => w.length > 1 && !NOME_LIGA.has(w));
+    const umaLetra = (a, b) => {          // "jefferson" × "jeferson", "gymenes" × "gimenes"
+        if (Math.abs(a.length - b.length) > 1 || Math.min(a.length, b.length) < 5) return false;
+        let i = 0, j = 0, d = 0;
+        while (i < a.length && j < b.length) {
+            if (a[i] === b[j]) { i++; j++; continue; }
+            if (++d > 1) return false;
+            if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+        }
+        return d + (a.length - i) + (b.length - j) <= 1;
+    };
+    const parecidoNome = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b.slice(0, 4)) || b.startsWith(a.slice(0, 4)))) || umaLetra(a, b);
+    /** índice em lista ([{nome, cidade}]) do técnico da escala para os nomes dados; -1 se não achar ou ficar ambíguo.
+     *  excluir = nomes (semSufixo) de OUTROS técnicos dos grupos — a linha da escala com o nome exato de outro não serve. */
+    function casarNaEscala(lista, nomes, excluir, cidade) {
+        nomes = (nomes || []).filter(Boolean);
+        for (const n of nomes) { const i = lista.findIndex(x => semSufixo(x.nome) === semSufixo(n)); if (i >= 0) return i; }
+        const livre = x => !excluir || !excluir.has(semSufixo(x.nome));
+        const cids = String(cidade || "").split(",").map(norm).filter(Boolean);
+        for (const n of nomes) {
+            const b = pedacosNome(n);
+            if (!b.length) continue;
+            const c = [];
+            lista.forEach((x, i) => {
+                if (!livre(x)) return;
+                const a = pedacosNome(x.nome);
+                if (a.length && parecidoNome(a[0], b[0]) && a.every(w => b.some(y => parecidoNome(w, y))))
+                    c.push({ i, n: a.length, pref: a.every((w, k) => parecidoNome(w, b[k] || "")), cid: cids.includes(norm(x.cidade)) });
+            });
+            if (!c.length) continue;
+            const max = Math.max(...c.map(x => x.n));
+            let top = c.filter(x => x.n === max);
+            if (top.length > 1) { const p = top.filter(x => x.pref); if (p.length) top = p; }
+            if (top.length > 1) { const p = top.filter(x => x.cid); if (p.length) top = p; }
+            if (top.length === 1) return top[0].i;
+        }
+        for (const n of nomes) { const c = []; lista.forEach((x, i) => { if (livre(x) && mesmoNome(x.nome, n)) c.push(i); }); if (c.length === 1) return c[0]; }
+        for (const n of nomes) {
+            const p = pedacosNome(n)[0];
+            if (!p || !cids.length) continue;
+            const c = []; lista.forEach((x, i) => { if (livre(x) && pedacosNome(x.nome)[0] === p && cids.includes(norm(x.cidade))) c.push(i); });
+            if (c.length === 1) return c[0];
+        }
+        return -1;
+    }
+    const outrosDosGrupos = t => { const n = semSufixo(t.nome); return new Set(gruposBase().flatMap(x => x.tecnicos || []).map(o => semSufixo(o.nome)).filter(o => o !== n)); };
+    // 18/12 (Murillo: "técnicos de infra constando dentro da operação e dos grupos do COP"): quem tem "Outras atividades"
+    // como padrão de segunda a sexta na Escala não é técnico de campo (infra, supervisores — a mesma marcação que já os tira
+    // da capacidade). Sai dos grupos do Acompanhamento e da Operação hoje; aparece na linha "Fora da operação".
+    let escTecCache = { techs: null, por: new Map() };
+    function escTecDe(t) {
+        const techs = est.escTechs;
+        if (!t || !Array.isArray(techs) || !techs.length) return null;
+        if (escTecCache.techs !== techs) escTecCache = { techs, por: new Map() };
+        const k = chaveTec(t);
+        if (!escTecCache.por.has(k)) { const i = casarNaEscala(techs, [t.nome], outrosDosGrupos(t), t.cidade); escTecCache.por.set(k, i >= 0 ? techs[i] : null); }
+        return escTecCache.por.get(k);
+    }
+    const DIAS_UTEIS = ["seg", "ter", "qua", "qui", "sex"];
+    function foraDaOperacao(t) {
+        if (!t || / - /.test(String(t.nome || ""))) return false;          // terceiras não estão na escala
+        const e = escTecDe(t), h = e && e.horarios;
+        return !!h && DIAS_UTEIS.every(d => h[d] && h[d].outras);
+    }
     async function carregarTimeline() {
         est.tl = { ...(est.tl || {}), carregando: true, erro: null };
         try {
@@ -1575,9 +1649,10 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
         if (!E.lista.length) return null;
         if (E.por.has(x.chave)) return E.por.get(x.chave);
         const nomes = [x.t && x.t.nome, ...(x.nomes || [])].filter(Boolean);
-        let achou = null;
-        for (const n of nomes) { achou = E.lista.find(d => semSufixo(d.tech.nome) === semSufixo(n)); if (achou) break; }
-        if (!achou) for (const n of nomes) { const c = E.lista.filter(d => mesmoNome(d.tech.nome, n)); if (c.length === 1) { achou = c[0]; break; } }
+        // 18/12: mesmo casamento do Acompanhamento (pedaços do nome; antes só nome igual ou 1º+último)
+        const terceira = nomes.length && nomes.every(n => /\s-\s*[a-z]+\s*$/i.test(String(n)));   // terceiras não estão na escala
+        const i = terceira ? -1 : casarNaEscala(E.lista.map(d => ({ nome: d.tech.nome, cidade: d.tech.cidade })), nomes, x.t ? outrosDosGrupos(x.t) : null, (x.t && x.t.cidade) || x.cidade);
+        const achou = i >= 0 ? E.lista[i] : null;
         E.por.set(x.chave, achou || null);
         return achou || null;
     }
