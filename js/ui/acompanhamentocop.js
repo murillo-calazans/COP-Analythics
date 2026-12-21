@@ -553,8 +553,12 @@
      *  excluir = nomes (semSufixo) de OUTROS técnicos dos grupos — a linha da escala com o nome exato de outro não serve. */
     function casarNaEscala(lista, nomes, excluir, cidade) {
         nomes = (nomes || []).filter(Boolean);
+        // 18/12 (correção): terceira ("Felipe Silva - VELOZ") não casa com ninguém da escala — antes do casamento por
+        // pedaços isso já era assim; com ele, "Felipe Silva - VELOZ" pegava a folga do "Felipe" interno e
+        // "Jairo da Silva - TECHNOMAIS" a do "Jairo". Linhas da escala com empresa entre parênteses também ficam de fora.
+        if (nomes.some(n => /\s-\s*[a-z]+\s*$/i.test(String(n)))) return -1;
         for (const n of nomes) { const i = lista.findIndex(x => semSufixo(x.nome) === semSufixo(n)); if (i >= 0) return i; }
-        const livre = x => !excluir || !excluir.has(semSufixo(x.nome));
+        const livre = x => !/\(/.test(String(x.nome || "")) && (!excluir || !excluir.has(semSufixo(x.nome)));
         const cids = String(cidade || "").split(",").map(norm).filter(Boolean);
         for (const n of nomes) {
             const b = pedacosNome(n);
