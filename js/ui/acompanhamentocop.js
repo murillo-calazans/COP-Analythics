@@ -7,11 +7,16 @@
 //   1) o técnico da OS (COLABORADOR RESPONSAVEL da última movimentação) é do grupo; ou
 //   2) o setor da OS é um setor do grupo (terceiras: agenda vai para a filial, não para o técnico); ou
 //   3) a cidade é do grupo e a OS não tem técnico/setor de nenhum grupo ("sem técnico do grupo").
+//      21/12: OS em setor de terceira (Conect Veloz, Technomais, Azul, terceirizado) nunca entra pela cidade —
+//      só pelo técnico ou pelo setor cadastrado no grupo da terceira (⚙ Grupos).
 (function () {
     "use strict";
 
     const CHAVE = "acompanhamento_cop";
     const SETORES_FORA = new Set(["tecnico infraestrutura amo", "recolhimento terceirizado"]);   // não são dos técnicos do COP
+    // 21/12 (Murillo: "o técnico Wanderson da Veloz está aparecendo no grupo da Rayane como reagendamento"): OS da terceira
+    // com técnico fora dos grupos (Wanderson Dias - VELOZ não está no grupo do Gilcimar) caía no grupo do COP pela cidade.
+    const SETOR_TERCEIRA = /veloz|technomais|azul|terceirizad/;
     const EM_CAMPO = new Set(["deslocamento", "execucao"]);
     // 10/12 (tarefa 98): OS do dia sem técnico identificado vão para um grupo próprio na Operação hoje
     const SEMTEC = "Sem técnico", GI_SEMTEC = -2;
@@ -200,6 +205,7 @@
         const sg = idx.setorGrupo.get(norm(o.setor));
         if (sg !== undefined) return sg === gi ? { dono: "setor", tec: null } : null;
         if (o.tecId && idx.tecGrupo.has(o.tecId)) return null;
+        if (SETOR_TERCEIRA.test(norm(o.setor))) return null;     // terceira não entra em grupo do COP pela cidade
         if ((g.cidades || []).some(c => norm(c) === norm(o.cidade))) return { dono: "cidade", tec: null };
         return null;
     }
