@@ -44,6 +44,11 @@
         estado.aviso = { texto: `Pedido enviado. O robô monta a proposta de ${rotuloDia(alvo)} em alguns minutos — ela aparece aqui sozinha.` };
         await recarregar();
     }
+    // 21/12: "Retirar" numa já marcada = o robô reagenda para D+2 (mesma terceira, filial da área). Domingo pula, igual ao robô (comum.js diaAlvo).
+    const diaD2 = iso => { const d = new Date(iso + "T12:00"); for (let k = 0; k < 2; k++) { d.setDate(d.getDate() + 1); if (d.getDay() === 0) d.setDate(d.getDate() + 1); } return d; };
+    const rotuloD2 = iso => { const d = diaD2(iso); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`; };
+    // resultado do robô para a já marcada retirada (resultado.porOs: "ok" = reagendada; texto = motivo da falha)
+    const resJa = i => (i.ja && estado.reg?.resultado?.porOs?.[i.id]) || "";
     const chaveCap = (t, a) => `${t.nome}|${a.nome}`;
     const ehPos = i => !!(i.pos || /REPARO P[OÓ]S/i.test(i.assunto || ""));
 
@@ -107,6 +112,8 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
 #${SEC} .pa-linha.trocada{ background:rgba(8,145,178,.07); }
 #${SEC} .pa-chip.adi{ color:#fff; background:#7c3aed; border-color:#7c3aed; font-weight:700; }
 #${SEC} .pa-chip.atr{ color:#dc2626; border-color:rgba(220,38,38,.35); }
+#${SEC} .pa-chip.d2{ color:#fff; background:#dc2626; border-color:#dc2626; font-weight:700; }
+#${SEC} .pa-chip.transf{ color:#0f766e; border-color:rgba(15,118,110,.4); background:#f0fdfa; font-weight:600; }
 #${SEC} .pa-chip.volta{ color:var(--cor-primaria); border-color:rgba(37,99,235,.35); font-weight:600; }
 #${SEC} .pa-tog{ display:inline-flex; border:1px solid var(--cor-borda); border-radius:8px; overflow:hidden; justify-self:end; }
 #${SEC} .pa-tog button{ border:0; background:var(--cor-fundo-card); padding:6px 11px; cursor:pointer; font:inherit; font-weight:600; font-size:12.5px; color:var(--cor-texto-suave); }
@@ -160,7 +167,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         const it = {}, caps = {};
         for (const t of data?.proposta?.terceiras || []) for (const a of t.areas) {
             caps[chaveCap(t, a)] = a.capacidade;
-            for (const i of a.itens) if (!i.ja) it[i.id] = { manter: !i.removida || i.feito, hora: i.hora };
+            for (const i of a.itens) it[i.id] = i.ja ? { manter: true } : { manter: !i.removida || i.feito, hora: i.hora };   // 21/12: já marcada também tem Manter/Retirar
         }
         estado.escolhas = { itens: it, adicionadas: [] };
         estado.caps = caps;
@@ -173,7 +180,9 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         if (i.origem && /volta/.test(i.origem)) c.push(`<span class="pa-chip volta">${esc(i.origem)}</span>`);
         else if (i.origem === "interna") c.push(`<span class="pa-chip">vem do interno</span>`);
         else if (i.origem === "adicionada no site" || i.manual) c.push(`<span class="pa-chip volta">adicionada no site</span>`);
+        if (i.transf) c.push(`<span class="pa-chip transf" title="Transferência de endereço: entrou só porque sobrou vaga depois das instalações">transferência · encaixe</span>`);
         for (const o of i.obs || []) {
+            if (i.transf && /^transfer[êe]ncia de endere/i.test(o)) continue;   // já vai no chip "transferência · encaixe"
             // 01/12: OS que estava agendada para um dia mais à frente e foi trazida para cá fica em destaque
             if (/^adiantada de/.test(o)) { c.unshift(`<span class="pa-chip adi" title="Estava agendada para ${esc(o.slice(13))} e foi adiantada para este dia">⏩ ${esc(o)}</span>`); continue; }
             const k = /reparo p/.test(o) ? "pos" : /pediu para esse dia|pediu urg/.test(o) ? "pediu" : /não mexeu|sobrou/.test(o) ? "nm" : /^estava para/.test(o) ? "atr" : "";
@@ -183,7 +192,13 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
     }
     function ladoDireito(i, k) {
         const res = estado.reg.resultado?.porOs?.[i.id];
-        if (i.ja) return `<span class="pa-res cinza" title="${i.reag ? "reagendada hoje" : "já estava marcada"}">✅ já marcada${i.reag ? " · 🔁 hoje" : ""}</span>`;
+        if (i.ja) {   // 21/12: já marcada — padrão Manter; Retirar = robô reagenda p/ D+2
+            if (resJa(i) === "ok") return `<span class="pa-res ok">↪ reagendada p/ ${rotuloD2(estado.reg.dia)}</span>`;
+            if (resJa(i) && !editavel()) return `<span class="pa-res erro">❌ não reagendou: ${esc(resJa(i))}</span>`;
+            const ej = estado.escolhas.itens[i.id] || { manter: true };
+            if (!editavel()) return `<span class="pa-res cinza" title="${i.reag ? "reagendada hoje" : "já estava marcada"}">${ej.manter ? `✅ já marcada${i.reag ? " · 🔁 hoje" : ""}` : `⏳ reagendar p/ ${rotuloD2(estado.reg.dia)}`}</span>`;
+            return `<span class="pa-tog"><button class="m ${ej.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!ej.manter ? "on" : ""}" data-r="${k}" title="O robô reagenda para ${rotuloD2(estado.reg.dia)} (D+2), mesma terceira, na filial da área">Retirar (D+2)</button></span>`;
+        }
         if (i.feito || res === "ok") return `<span class="pa-res ok">✅ agendada</span>`;
         const e = estado.escolhas.itens[i.id] || { manter: true };
         if (res && res !== "ok" && !/retirada no site/.test(res) && !editavel()) return `<span class="pa-res erro">❌ ${esc(res)}</span>`;
@@ -192,12 +207,13 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             <span class="pa-tog"><button class="m ${e.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!e.manter ? "on" : ""}" data-r="${k}">Retirar</button><button class="pa-ed-btn ${estado.editando.has(String(i.id)) || e.obs || e.para ? "on" : ""}" data-ed="${k}" title="Observação para a OS / agendar com outra terceira">📝</button></span>`;
     }
     function linha(i) {
-        const e = estado.escolhas.itens[i.id], ret = !i.ja && !i.feito && e && !e.manter, k = esc(i.id);
+        const e = estado.escolhas.itens[i.id], ret = !i.feito && resJa(i) !== "ok" && e && !e.manter, k = esc(i.id);
         const hora = i.ja || i.feito || !editavel() ? `<span>${hh(e?.hora ?? i.hora)}</span>`
             : `<select data-h="${k}">${HORAS.map(x => `<option value="${x}" ${x === (e?.hora ?? i.hora) ? "selected" : ""}>${String(x).padStart(2, "0")}h</option>`).join("")}</select>`;
         const tAtual = (estado.reg.proposta.terceiras[estado.aba] || {}).nome;
         const extra = (e?.obs ? `<span class="pa-chip cop" title="Vai na mensagem da OS no IXC e no grupo da terceira">📝 ${esc(e.obs)}</span>` : "")
-            + (e?.para && e.para !== tAtual ? `<span class="pa-chip troca">➡️ agendar com a ${esc(e.para)}</span>` : "");
+            + (e?.para && e.para !== tAtual ? `<span class="pa-chip troca">➡️ agendar com a ${esc(e.para)}</span>` : "")
+            + (i.ja && e && !e.manter && resJa(i) !== "ok" ? `<span class="pa-chip d2">↪ reagendar p/ ${rotuloD2(estado.reg.dia)} (D+2)</span>` : "");
         let h = `<div class="pa-linha ${i.ja ? "ja" : ""} ${ret ? "ret" : ""} ${e?.para && e.para !== tAtual ? "trocada" : ""}">${hora}
             <button class="pa-os" data-os="${k}" title="ver mensagens">${k}</button>
             <span class="pa-bairro">${esc(i.bairro)}${i.rota ? ` <span class="pa-sub">${esc(i.rota)}</span>` : ""}</span>
@@ -211,7 +227,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         if (estado.abertos.has(String(i.id))) h += `<div class="pa-msgs">${(i.msgs || []).length ? i.msgs.map(m => `<div><b>${esc(m.d)}</b>${esc(m.m)}</div>`).join("") : "Sem mensagens no retrato do robô."}</div>`;
         return h + `</div>`;
     }
-    const usadas = (t, a) => a.itens.filter(i => !ehPos(i) && (i.ja || i.feito || (estado.escolhas.itens[i.id]?.manter !== false && !(estado.escolhas.itens[i.id]?.para && estado.escolhas.itens[i.id].para !== t.nome)))).length
+    const usadas = (t, a) => a.itens.filter(i => !ehPos(i) && ((i.ja && estado.escolhas.itens[i.id]?.manter !== false && resJa(i) !== "ok") || i.feito || (estado.escolhas.itens[i.id]?.manter !== false && !(estado.escolhas.itens[i.id]?.para && estado.escolhas.itens[i.id].para !== t.nome)))).length
         + estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome).length;
 
     function desenhar() {
@@ -284,7 +300,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             const pos = a.itens.filter(ehPos), ja = a.itens.filter(i => i.ja && !ehPos(i)), nov = a.itens.filter(i => !i.ja && !ehPos(i));
             const add = estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome);
             if (pos.length) { h += `<div class="pa-secao pos">🛠️ Reparo pós-instalação (${pos.length}) – garantia, não ocupa vaga</div>`; pos.forEach(i => h += linha(i)); }
-            if (ja.length) { h += `<div class="pa-secao">Já marcadas (${ja.length})</div>`; ja.forEach(i => h += linha(i)); }
+            if (ja.length) { h += `<div class="pa-secao">Já marcadas (${ja.length})${editavel() ? " – padrão Manter; Retirar reagenda para D+2" : ""}</div>`; ja.forEach(i => h += linha(i)); }
             h += `<div class="pa-secao">Para agendar (${nov.filter(i => i.feito || estado.escolhas.itens[i.id]?.manter !== false).length + add.length} de ${nov.length + add.length})</div>`;
             if (!nov.length && !add.length) h += `<div class="pa-linha" style="display:block;color:var(--cor-texto-suave)">Nenhuma OS nova nesta área.</div>`;
             nov.forEach(i => h += linha(i));
@@ -299,19 +315,21 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             h += `</section>`;
         });
         // rodapé
-        let m = 0, ret = 0;
-        P.terceiras.forEach(t => t.areas.forEach(a => a.itens.forEach(i => { if (i.ja || i.feito) return; estado.escolhas.itens[i.id]?.manter === false ? ret++ : m++; })));
+        let m = 0, ret = 0, d2 = 0;
+        P.terceiras.forEach(t => t.areas.forEach(a => a.itens.forEach(i => {
+            if (i.ja) { if (estado.escolhas.itens[i.id]?.manter === false && resJa(i) !== "ok") d2++; return; }
+            if (i.feito) return; estado.escolhas.itens[i.id]?.manter === false ? ret++ : m++; })));
         m += estado.escolhas.adicionadas.length;
         const mudouCap = P.terceiras.some(t => t.areas.some(a => (estado.caps[chaveCap(t, a)] ?? a.capacidade) !== a.capacidade));
-        h += `<div class="pa-rodape"><span><b style="font-size:16px">${m}</b> para agendar · <b>${ret}</b> retirada(s)</span>
+        h += `<div class="pa-rodape"><span><b style="font-size:16px">${m}</b> para agendar · <b>${ret}</b> retirada(s)${d2 ? ` · <b>${d2}</b> já marcada(s) p/ reagendar em ${rotuloD2(estado.reg.dia)}` : ""}</span>
             ${!editavel() ? "" : estado.confirmar === "comecar"
-                ? `<span class="pa-sub"><b>Confirma?</b> O robô encaminha para a terceira e agenda no IXC as ${m} OS marcadas como Manter.</span>
+                ? `<span class="pa-sub"><b>Confirma?</b> O robô encaminha para a terceira e agenda no IXC as ${m} OS marcadas como Manter${d2 ? ` e reagenda ${d2} já marcada(s) para ${rotuloD2(estado.reg.dia)}` : ""}.</span>
                    <button class="pa-btn prim" data-acao="comecar-ok">✓ Sim, começar agendamento</button><button class="pa-btn" data-acao="nao">Voltar</button>`
                 : estado.confirmar === "recalcular"
                 ? `<span class="pa-sub"><b>Confirma?</b> As escolhas desta tela (retiradas, horas, OS adicionadas) se perdem. Leva 1–3 minutos.</span>
                    <button class="pa-btn prim" data-acao="recalcular-ok">✓ Sim, recalcular</button><button class="pa-btn" data-acao="nao">Voltar</button>`
                 : `<button class="pa-btn" data-acao="recalcular" ${mudouCap ? "" : "disabled"} title="Refaz a proposta com as vagas novas (as escolhas desta tela se perdem)">↻ Recalcular com as vagas novas</button>
-            <button class="pa-btn prim" data-acao="comecar" ${m ? "" : "disabled"}>▶ Começar agendamento</button>`}</div>`;
+            <button class="pa-btn prim" data-acao="comecar" ${m || d2 ? "" : "disabled"}>▶ Começar agendamento</button>`}</div>`;
         alvo.innerHTML = h;
     }
 
@@ -327,7 +345,8 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
     function escolhasParaEnviar() {
         const itens = {};
         for (const t of estado.reg.proposta.terceiras) for (const a of t.areas) for (const i of a.itens) {
-            if (i.ja || i.feito) continue;
+            if (i.ja) { const e = estado.escolhas.itens[i.id]; if (e && e.manter === false && resJa(i) !== "ok") itens[i.id] = { manter: false, ja: true }; continue; }
+            if (i.feito) continue;
             const e = estado.escolhas.itens[i.id]; if (!e) continue;
             itens[i.id] = { manter: e.manter !== false, ...(e.hora !== i.hora ? { hora: e.hora } : {}),
                 ...(e.obs ? { obs: e.obs.trim().slice(0, 200) } : {}), ...(e.para && e.para !== t.nome ? { para: e.para } : {}) };
