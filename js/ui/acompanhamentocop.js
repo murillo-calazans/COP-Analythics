@@ -1404,7 +1404,19 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
 .oj-campo select,.oj-campo input,.oj-campo textarea{font:inherit;font-weight:400;padding:8px 10px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-fundo);color:var(--cor-texto)}
 .oj-campo textarea{resize:vertical}
 .oj-rod{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end} .oj-rod>.acp-suave{margin-right:auto;font-size:.8rem}
-.oj-erro{color:var(--tl-vermelho);font-size:.84rem;font-weight:600}`;
+.oj-erro{color:var(--tl-vermelho);font-size:.84rem;font-weight:600}
+.oj-lista{border:1px solid var(--cor-borda);border-radius:12px;padding:10px 12px}
+.oj-lista-tit{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:.9rem} .oj-lista-tit em{font-style:normal;font-size:.68rem;font-weight:700;color:var(--tl-vermelho);text-transform:uppercase}
+.oj-lista-tit .acp-btn{margin-left:auto}
+.oj-lista ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.oj-item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--cor-primaria) 5%,transparent);font-size:.86rem}
+.oj-faixa{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap;color:var(--cor-primaria);min-width:118px}
+.oj-item-txt .acp-suave{font-size:.76rem;margin-top:2px} .oj-item-acoes{display:flex;gap:4px}
+.oj-vazio{margin:8px 0 0;font-size:.84rem}
+.oj-form{display:flex;flex-direction:column;gap:10px;border:1px dashed var(--cor-primaria);border-radius:12px;padding:10px 12px} .oj-form[hidden]{display:none}
+.oj-form-tit{font-weight:700;font-size:.9rem}
+.oj-horas{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px} .oj-horas .oj-campo{width:120px} .oj-horas .acp-suave{font-size:.76rem}
+.oj-agora{display:flex;align-items:center;gap:5px;font-size:.86rem;padding-bottom:9px}`;
         document.head.appendChild(s);
     }
 
@@ -1724,40 +1736,89 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
     const OJ_MOTIVOS = ["Dentro da meta", "Chuva / tempo", "Cliente ausente / sem acesso ao local", "Rota longa / muito deslocamento",
         "OS demorada / complexa", "Falta de material / equipamento", "Problema no veículo", "Apoio a outra equipe",
         "Dupla — produção no parceiro", "Chegou tarde / saiu cedo", "Treinamento / reunião / administrativo",
-        "Agenda fraca (poucas OS para ele)", "Técnico ruim / baixa produtividade", "Outro (descrever)"];
+        "Agenda fraca (poucas OS para ele)", "Técnico ruim / baixa produtividade", "Problema de saúde / passou mal", "Outro (descrever)"];
     const ojChave = x => x.t ? chaveTec(x.t) : `nome:${semSufixo((x.nomes || [])[0] || x.nome)}`;
+    // 21/12 (Murillo: "não dá para justificar duas vezes" — quebrou o carro 11h–13h e depois passou mal): várias justificativas
+    // por técnico no dia, cada uma com motivo, início/fim (ou "até agora"), detalhe e observação — tabela obs_tecnico_justificativa
+    // (C:\cop-robo\justificativa_multipla_2112.sql). Um gatilho no banco mantém obs_tecnico_dia como RESUMO do dia (motivos juntos),
+    // que a planilha do robô continua lendo. Aqui o resumo é montado do mesmo jeito a partir dos itens.
+    const OJ_ITENS = "obs_tecnico_justificativa", OJ_LOCAL_ITENS = "cop_obs_tecnico_justificativa_teste";
+    const ojHM = t => { const m = String(t || "").match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
+    const ojHHMM = t => { const v = ojHM(t); return v == null ? "" : `${z(Math.floor(v / 60))}:${z(v % 60)}`; };
+    const ojFaixa = i => ojHM(i.inicio) == null ? "sem horário" : `${ojHHMM(i.inicio)}–${ojHM(i.fim) == null ? "até agora" : ojHHMM(i.fim)}`;
+    // minutos justificados no dia: junta os intervalos (sobreposição conta uma vez); "até agora" = agora (dia passado: 18h)
+    function ojMinutos(itens, dia) {
+        const agora = dia === isoDia(new Date()) ? new Date().getHours() * 60 + new Date().getMinutes() : OP_FIM_DIA * 60;
+        const iv = itens.map(i => [ojHM(i.inicio), ojHM(i.fim) ?? Math.max(agora, ojHM(i.inicio) ?? 0)]).filter(([a, b]) => a != null && b > a).sort((x, y) => x[0] - y[0]);
+        let tot = 0, ca = null, cb = null;
+        for (const [a, b] of iv) { if (ca == null || a > cb) { if (ca != null) tot += cb - ca; ca = a; cb = b; } else cb = Math.max(cb, b); }
+        return ca == null ? 0 : tot + cb - ca;
+    }
+    const ojDur = m => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? z(m % 60) : ""}` : `${m}min`;
+    const ojOrdem = (a, b) => ((ojHM(a.inicio) ?? -1) - (ojHM(b.inicio) ?? -1)) || String(a.criado_em || "").localeCompare(String(b.criado_em || ""));
+    function ojResumo(itens, dia) {
+        const l = [...itens].sort(ojOrdem), ult = [...itens].sort((a, b) => String(b.atualizado_em || "").localeCompare(String(a.atualizado_em || "")))[0] || {};
+        return { justificativa: [...new Set(l.map(i => i.motivo))].join(" + "),
+            justificativa_detalhe: l.map(i => `${i.motivo}${ojHM(i.inicio) == null ? "" : " " + ojFaixa(i)}${String(i.detalhe || "").trim() ? ": " + String(i.detalhe).trim() : ""}`).join("; "),
+            obs: l.map(i => String(i.obs || "").trim()).filter(Boolean).join(" | "), autor: ult.autor, atualizado_em: ult.atualizado_em, itens: l, minutos: ojMinutos(l, dia) };
+    }
     const ojReg = chave => (est.oj && est.oj.map.get(chave)) || null;
+    const ojMeu = i => (i.autor_email && String(i.autor_email).toLowerCase() === String(APP?.usuario?.email || "").toLowerCase()) || podeVerTodos();
     const ojTem = chave => { const r = ojReg(chave); return !!(r && String(r.justificativa || "").trim()); };
     const tabelaFalta = e => !!e && (e.code === "PGRST205" || e.code === "42P01" || /could not find the table|does not exist|schema cache/i.test(e.message || ""));
     const ojLocalTodos = () => { try { return JSON.parse(localStorage.getItem(OJ_LOCAL)) || []; } catch { return []; } };
     async function ojCarregar(forcar) {
         const dia = isoDia(new Date());
         if (!forcar && est.oj && est.oj.dia === dia) return;
-        const oj = { dia, tabela: true, map: new Map(), erro: "" };
+        const oj = { dia, tabela: true, multi: true, map: new Map(), erro: "" };
+        const agrupa = linhas => { const g = new Map(); linhas.forEach(r => (g.get(r.chave_tecnico) || g.set(r.chave_tecnico, []).get(r.chave_tecnico)).push(r)); g.forEach((l, k) => oj.map.set(k, ojResumo(l, dia))); };
+        try {
+            const { data, error } = await supabaseClient.from(OJ_ITENS)
+                .select("id, data, chave_tecnico, id_tecnico, nome, grupo, cidade, motivo, detalhe, inicio, fim, obs, autor, autor_email, criado_em, atualizado_em").eq("data", dia);
+            if (error) throw error;
+            agrupa(data || []); est.oj = oj; return;
+        } catch (e) {
+            if (!tabelaFalta(e)) { oj.erro = e.message || String(e); if (est.oj && est.oj.dia === dia) oj.map = est.oj.map; est.oj = oj; console.warn("Operação hoje / justificativas:", oj.erro); return; }
+            oj.multi = false;      // SQL novo ainda não rodado: mostra o resumo antigo (1 por técnico), sem lançar
+            if (LOCAL) { const l = (() => { try { return JSON.parse(localStorage.getItem(OJ_LOCAL_ITENS)) || []; } catch { return []; } })().filter(r => r.data === dia); if (l.length) { agrupa(l); oj.local = true; } }
+        }
+        if (oj.local) { est.oj = oj; return; }
         try {
             const { data, error } = await supabaseClient.from(OJ_TAB)
                 .select("data, chave_tecnico, id_tecnico, nome, grupo, cidade, justificativa, justificativa_detalhe, obs, autor, atualizado_em").eq("data", dia);
             if (error) throw error;
-            (data || []).forEach(r => oj.map.set(r.chave_tecnico, r));
+            (data || []).forEach(r => oj.map.set(r.chave_tecnico, ojResumo([{ id: null, motivo: r.justificativa, detalhe: r.justificativa_detalhe, obs: r.obs,
+                autor: r.autor, atualizado_em: r.atualizado_em, criado_em: r.atualizado_em }], dia)));
         } catch (e) {
             if (tabelaFalta(e)) { oj.tabela = false; if (LOCAL) ojLocalTodos().filter(r => r.data === dia).forEach(r => oj.map.set(r.chave_tecnico, r)); }
             else { oj.erro = e.message || String(e); if (est.oj && est.oj.dia === dia) oj.map = est.oj.map; console.warn("Operação hoje / justificativas:", oj.erro); }
         }
         est.oj = oj;
     }
-    async function ojSalvar(reg) {
+    async function ojSalvarItem(item) {
         const agora = new Date().toISOString();
-        const r = { ...reg, autor: APP?.usuario?.nome || APP?.usuario?.email || null, autor_email: APP?.usuario?.email || null, atualizado_em: agora };
-        if (!est.oj.tabela) {
-            if (!LOCAL) throw new Error("a tabela obs_tecnico_dia ainda não foi criada no Supabase (database/obs_tecnico_dia.sql)");
-            const l = ojLocalTodos().filter(x => !(x.data === r.data && x.chave_tecnico === r.chave_tecnico));
-            l.push({ ...r, criado_em: (ojReg(r.chave_tecnico) || {}).criado_em || agora });
-            localStorage.setItem(OJ_LOCAL, JSON.stringify(l.filter(x => x.data >= isoDia(new Date(Date.now() - 7 * 86400000)))));
-            est.oj.map.set(r.chave_tecnico, r); return;
+        const r = { ...item, autor: APP?.usuario?.nome || APP?.usuario?.email || null, autor_email: APP?.usuario?.email || null, atualizado_em: agora };
+        if (!est.oj.multi) {
+            if (!LOCAL) throw new Error("falta rodar no Supabase o SQL das várias justificativas (obs_tecnico_justificativa)");
+            const l = (() => { try { return JSON.parse(localStorage.getItem(OJ_LOCAL_ITENS)) || []; } catch { return []; } })().filter(x => x.id !== r.id);
+            l.push({ ...r, id: r.id || Date.now(), criado_em: r.criado_em || agora });
+            localStorage.setItem(OJ_LOCAL_ITENS, JSON.stringify(l.filter(x => x.data >= isoDia(new Date(Date.now() - 7 * 86400000)))));
+            est.oj.local = true; await ojCarregar(true); return;
         }
-        const { error } = await supabaseClient.from(OJ_TAB).upsert(r, { onConflict: "data,chave_tecnico" });
+        const { id, criado_em, ...campos } = r;
+        const { error } = id ? await supabaseClient.from(OJ_ITENS).update(campos).eq("id", id)
+            : await supabaseClient.from(OJ_ITENS).insert(campos);
         if (error) throw error;
-        est.oj.map.set(r.chave_tecnico, r);
+        await ojCarregar(true);
+    }
+    async function ojRemoverItem(id) {
+        if (!est.oj.multi) {
+            const l = (() => { try { return JSON.parse(localStorage.getItem(OJ_LOCAL_ITENS)) || []; } catch { return []; } })().filter(x => x.id !== id);
+            localStorage.setItem(OJ_LOCAL_ITENS, JSON.stringify(l)); await ojCarregar(true); return;
+        }
+        const { error } = await supabaseClient.from(OJ_ITENS).delete().eq("id", id);
+        if (error) throw error;
+        await ojCarregar(true);
     }
     function ojFechar() { const m = $("ojModal"); if (m) m.remove(); document.removeEventListener("keydown", ojTecla); }
     function ojTecla(e) { if (e.key === "Escape") ojFechar(); }
@@ -1768,9 +1829,9 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
         const ob = ojReg(chave) || {}, { x, d, cap } = R;
         const osLi = (b, extra) => `<li><a href="#" data-op-os="${esc(b.id)}">${esc(b.id)}</a> · ${esc(tlCurto(b.info.assunto || b.a || ""))}${b.info.cidade ? ` · ${esc(b.info.cidade)}` : ""}${extra ? ` — <span class="acp-suave">${esc(extra)}</span>` : ""}</li>`;
         const nf = [...d.os.naofeita, ...d.os.atras].map(b => osLi(b, b.sit === "atras" ? "atrasada, não iniciada" : (b.motivo || (b.perf || "").replace(/^↺\s*/, "") || OP_SIT[b.sit][0]))).join("");
-        const quando = ob.atualizado_em ? new Date(ob.atualizado_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-        const motivoAtual = String(ob.justificativa || "");
-        const opcoes = [...OJ_MOTIVOS, ...(motivoAtual && !OJ_MOTIVOS.includes(motivoAtual) ? [motivoAtual] : [])];
+        const itens = ob.itens || [];
+        const hm = v => new Date(v).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        const podeLancar = est.oj && (est.oj.multi || LOCAL);
         const fundo = document.createElement("div");
         fundo.id = "ojModal"; fundo.className = "oj-fundo";
         fundo.innerHTML = `<div class="oj-modal" role="dialog" aria-modal="true" aria-labelledby="ojTit">
@@ -1784,17 +1845,38 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
               <div class="oj-p"><span>Produtiva</span><b>${pctTxt(R.prodPct)}</b></div><div class="oj-g"><span>Geral</span><b>${pctTxt(R.geralPct)}</b></div>
             </div>
             ${nf ? `<details class="oj-nf" open><summary>${d.naofeita + d.atras} OS não feita${d.naofeita + d.atras === 1 ? "" : "s"} na agenda dele</summary><ul>${nf}</ul></details>` : ""}
-            <label class="oj-campo"><span>Justificativa de produtividade <em>obrigatória</em></span>
-              <select data-oj-motivo><option value="">— escolha —</option>${opcoes.map(m => `<option ${m === motivoAtual ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
-            <label class="oj-campo"><span>Detalhe da justificativa <span class="acp-suave">(obrigatório em "Outro")</span></span>
-              <input data-oj-detalhe maxlength="300" value="${esc(ob.justificativa_detalhe || "")}" placeholder="Ex.: choveu das 10h às 14h em Cachoeiras; 2 clientes sem ninguém em casa"></label>
-            <label class="oj-campo">Observações do dia
-              <textarea data-oj-obs maxlength="1000" rows="4" placeholder="O que aconteceu com o técnico hoje (carro, rota, material, cliente, comportamento…)">${esc(ob.obs || "")}</textarea></label>
+            ${est.oj && !est.oj.multi && !LOCAL ? `<div class="oj-aviso">Falta rodar no Supabase o SQL das várias justificativas (obs_tecnico_justificativa) — por enquanto só dá para ver a justificativa já lançada.</div>` : ""}
+            <div class="oj-lista">
+              <div class="oj-lista-tit"><b>Justificativas do dia</b> <em>obrigatória ao menos 1</em>
+                ${itens.length && ob.minutos ? `<span class="acp-suave" title="Soma dos horários; o que se sobrepõe conta uma vez">${ojDur(ob.minutos)} justificados</span>` : ""}
+                ${podeLancar ? `<button type="button" class="acp-btn" data-oj-novo>+ Justificativa</button>` : ""}</div>
+              ${itens.length ? `<ul>${itens.map(i => `<li class="oj-item">
+                  <span class="oj-faixa">${esc(ojFaixa(i))}</span>
+                  <div class="oj-item-txt"><b>${esc(i.motivo)}</b>${i.detalhe ? ` — ${esc(i.detalhe)}` : ""}${i.obs ? `<div>${esc(i.obs)}</div>` : ""}
+                    <div class="acp-suave">${esc(curto(i.autor || "") || "—")}${i.atualizado_em ? ` · ${hm(i.atualizado_em)}` : ""}</div></div>
+                  ${podeLancar && i.id != null && ojMeu(i) ? `<span class="oj-item-acoes"><button type="button" class="acp-copiar" data-oj-editar="${esc(i.id)}">Editar</button><button type="button" class="acp-copiar" data-oj-remover="${esc(i.id)}">Remover</button></span>` : ""}
+                </li>`).join("")}</ul>` : `<p class="acp-suave oj-vazio">Ainda sem justificativa hoje.</p>`}
+            </div>
+            <div class="oj-form" data-oj-form ${itens.length || !podeLancar ? "hidden" : ""}>
+              <div class="oj-form-tit" data-oj-form-tit>Nova justificativa</div>
+              <label class="oj-campo"><span>Motivo <em>obrigatório</em></span>
+                <select data-oj-motivo><option value="">— escolha —</option>${OJ_MOTIVOS.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>
+              <div class="oj-horas">
+                <label class="oj-campo"><span>Início</span><input type="time" data-oj-ini></label>
+                <label class="oj-campo"><span>Fim</span><input type="time" data-oj-fim></label>
+                <label class="oj-agora"><input type="checkbox" data-oj-agora> até agora</label>
+                <span class="acp-suave">Sem horário = vale para o dia.</span>
+              </div>
+              <label class="oj-campo"><span>Detalhe <span class="acp-suave">(obrigatório em "Outro")</span></span>
+                <input data-oj-detalhe maxlength="300" placeholder="Ex.: pneu furou na estrada para Lumiar; voltou às 13h"></label>
+              <label class="oj-campo">Observação
+                <textarea data-oj-obs maxlength="1000" rows="3" placeholder="O que aconteceu com o técnico (carro, rota, material, cliente, saúde…)"></textarea></label>
+            </div>
             <div class="oj-rod">
-              <span class="acp-suave">${quando ? `Última edição: ${esc(curto(ob.autor || ""))} em ${quando}` : "Ainda sem justificativa hoje"}</span>
+              <span class="acp-suave">${itens.length ? `${itens.length} justificativa${itens.length > 1 ? "s" : ""} · última: ${esc(curto(ob.autor || ""))}${ob.atualizado_em ? " em " + hm(ob.atualizado_em) : ""}` : ""}</span>
               <span class="oj-erro" data-oj-erro></span>
-              <button type="button" class="acp-btn" data-oj-fechar>Cancelar</button>
-              <button type="button" class="acp-btn prim" data-oj-salvar>Salvar</button>
+              <button type="button" class="acp-btn" data-oj-fechar>Fechar</button>
+              <button type="button" class="acp-btn prim" data-oj-salvar ${itens.length || !podeLancar ? "hidden" : ""}>Salvar justificativa</button>
             </div>
           </div>`;
         document.body.appendChild(fundo);
@@ -1805,20 +1887,46 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
             e.preventDefault();
             if (typeof tlAbrirOs === "function") tlAbrirOs(a.dataset.opOs, { ...est.tl.dados, linhasOs: est.linhasOs || est.tl.dados.linhasOs });
         }));
-        const sel = fundo.querySelector("[data-oj-motivo]");
-        sel.focus();
-        fundo.querySelector("[data-oj-salvar]").addEventListener("click", async e => {
-            const btn = e.currentTarget, erro = fundo.querySelector("[data-oj-erro]");
-            const motivo = sel.value, det = fundo.querySelector("[data-oj-detalhe]").value.trim(), obs = fundo.querySelector("[data-oj-obs]").value.trim();
-            if (!motivo) { erro.textContent = "Escolha a justificativa de produtividade."; sel.focus(); return; }
-            if (/^Outro/.test(motivo) && !det) { erro.textContent = "Descreva o motivo no detalhe."; fundo.querySelector("[data-oj-detalhe]").focus(); return; }
+        const sel = fundo.querySelector("[data-oj-motivo]"), form = fundo.querySelector("[data-oj-form]"), btnSalvar = fundo.querySelector("[data-oj-salvar]");
+        const fIni = fundo.querySelector("[data-oj-ini]"), fFim = fundo.querySelector("[data-oj-fim]"), fAgora = fundo.querySelector("[data-oj-agora]");
+        const fDet = fundo.querySelector("[data-oj-detalhe]"), fObs = fundo.querySelector("[data-oj-obs]"), erro = fundo.querySelector("[data-oj-erro]");
+        let editando = null;                         // id do item em edição (null = nova)
+        const abrirForm = item => {
+            editando = item ? item.id : null;
+            fundo.querySelector("[data-oj-form-tit]").textContent = item ? "Editar justificativa" : "Nova justificativa";
+            if (item && !OJ_MOTIVOS.includes(item.motivo)) sel.insertAdjacentHTML("beforeend", `<option>${esc(item.motivo)}</option>`);
+            sel.value = item ? item.motivo : ""; fIni.value = item ? ojHHMM(item.inicio) : ""; fFim.value = item ? ojHHMM(item.fim) : "";
+            fAgora.checked = !!(item && ojHM(item.inicio) != null && ojHM(item.fim) == null); fFim.disabled = fAgora.checked;
+            fDet.value = item ? item.detalhe || "" : ""; fObs.value = item ? item.obs || "" : "";
+            form.hidden = false; btnSalvar.hidden = false; erro.textContent = ""; sel.focus();
+        };
+        if (!form.hidden) sel.focus();
+        fAgora.addEventListener("change", () => { fFim.disabled = fAgora.checked; if (fAgora.checked) fFim.value = ""; });
+        const novo = fundo.querySelector("[data-oj-novo]");
+        if (novo) novo.addEventListener("click", () => abrirForm(null));
+        fundo.querySelectorAll("[data-oj-editar]").forEach(b => b.addEventListener("click", () => abrirForm(itens.find(i => String(i.id) === b.dataset.ojEditar))));
+        fundo.querySelectorAll("[data-oj-remover]").forEach(b => b.addEventListener("click", async () => {
+            const it = itens.find(i => String(i.id) === b.dataset.ojRemover);
+            if (!it || !confirm(`Remover a justificativa "${it.motivo}" (${ojFaixa(it)})?`)) return;
+            b.disabled = true;
+            try { await ojRemoverItem(it.id); opRender(); ojAbrir(chave); }
+            catch (er) { b.disabled = false; erro.textContent = "Não removeu: " + (er.message || er); }
+        }));
+        btnSalvar.addEventListener("click", async e => {
+            const btn = e.currentTarget, motivo = sel.value, det = fDet.value.trim(), obs = fObs.value.trim();
+            const ini = fIni.value || null, fim = fAgora.checked ? null : (fFim.value || null);
+            if (!motivo) { erro.textContent = "Escolha o motivo."; sel.focus(); return; }
+            if (/^Outro/.test(motivo) && !det) { erro.textContent = "Descreva o motivo no detalhe."; fDet.focus(); return; }
+            if (fim && !ini) { erro.textContent = "Preencha o início (ou apague o fim)."; fIni.focus(); return; }
+            if (ini && fim && fim < ini) { erro.textContent = "O fim é antes do início."; fFim.focus(); return; }
+            if (ini && !fim && !fAgora.checked) { erro.textContent = "Preencha o fim ou marque \"até agora\"."; fFim.focus(); return; }
             btn.disabled = true; erro.textContent = "";
             try {
-                await ojSalvar({ data: est.oj.dia, chave_tecnico: chave, id_tecnico: (x.t && x.t.id) ? String(x.t.id) : null, nome: x.t ? x.t.nome : (x.nomes[0] || x.nome),
-                    grupo: x.grupo || null, cidade: x.cidade || null, justificativa: motivo, justificativa_detalhe: det || null, obs: obs || null,
-                    agenda: d.agenda, finalizadas: d.fin, nao_feitas: d.naofeita, atrasadas: d.atras, pendentes: d.prev + d.campo, capacidade: cap.v,
-                    produtiva_pct: R.prodPct, geral_pct: R.geralPct });
-                ojFechar(); opRender();
+                const ant = editando != null ? itens.find(i => i.id === editando) : null;
+                await ojSalvarItem({ ...(ant ? { id: ant.id, criado_em: ant.criado_em } : {}), data: est.oj.dia, chave_tecnico: chave,
+                    id_tecnico: (x.t && x.t.id) ? String(x.t.id) : null, nome: x.t ? x.t.nome : (x.nomes[0] || x.nome), grupo: x.grupo || null, cidade: x.cidade || null,
+                    motivo, detalhe: det || null, inicio: ini, fim, obs: obs || null });
+                opRender(); ojAbrir(chave);
             } catch (er) { btn.disabled = false; erro.textContent = "Não salvou: " + (er.message || er); }
         });
     }
@@ -1826,11 +1934,11 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
     function ojCsv(linhas) {
         const cel = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
         const cab = ["Data", "Técnico", "ID IXC", "Grupo", "Cidade", "Na agenda", "Finalizadas", "Reag./não feitas", "Atrasadas", "Pendentes", "Capacidade",
-            "Produtiva %", "Geral %", "Justificativa", "Detalhe", "Observações", "Quem anotou", "Anotado em"];
+            "Produtiva %", "Geral %", "Justificativa", "Detalhe", "Observações", "Quem anotou", "Anotado em", "Nº justificativas", "Tempo justificado"];
         const l = linhas.map(r => { const o = ojReg(r.chave) || {};
             return [new Date().toLocaleDateString("pt-BR"), r.x.t ? r.x.t.nome : r.x.nome, r.x.t && r.x.t.id || "", r.x.grupo, r.x.cidade, r.d.agenda, r.d.fin, r.d.naofeita, r.d.atras,
                 r.d.prev + r.d.campo, r.cap.v, r.prodPct ?? "", r.geralPct ?? "", o.justificativa || "", o.justificativa_detalhe || "", o.obs || "", o.autor || "",
-                o.atualizado_em ? new Date(o.atualizado_em).toLocaleString("pt-BR") : ""].map(cel).join(";"); });
+                o.atualizado_em ? new Date(o.atualizado_em).toLocaleString("pt-BR") : "", (o.itens || []).length || "", o.minutos ? ojDur(o.minutos) : ""].map(cel).join(";"); });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob(["﻿" + [cab.join(";"), ...l].join("\r\n")], { type: "text/csv;charset=utf-8" }));
         a.download = `Produtividade e justificativas ${isoDia(new Date())}.csv`; a.click();
@@ -1884,7 +1992,7 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
             const r = op.ultProd.get(ojChave(x));
             if (!ehReal(x) || !r) return "";
             const o = ojReg(r.chave), tem = ojTem(r.chave);
-            return `<button type="button" class="oj-btn ${tem ? "ok" : "falta"}" data-oj-abrir="${esc(r.chave)}" title="${esc(tem ? `${o.justificativa}${o.justificativa_detalhe ? " — " + o.justificativa_detalhe : ""}${o.obs ? "\nOBS: " + o.obs : ""}` : "Falta a justificativa de produtividade de hoje — clique para anotar")}">${tem ? `✔ ${esc(String(o.justificativa).split(" / ")[0])}` : "Justificar"}</button>`;
+            return `<button type="button" class="oj-btn ${tem ? "ok" : "falta"}" data-oj-abrir="${esc(r.chave)}" title="${esc(tem ? `${o.justificativa}${o.justificativa_detalhe ? " — " + o.justificativa_detalhe : ""}${o.obs ? "\nOBS: " + o.obs : ""}` : "Falta a justificativa de produtividade de hoje — clique para anotar")}">${tem ? `✔ ${esc(String((o.itens && o.itens[0] && o.itens[0].motivo) || o.justificativa).split(" / ")[0])}${o.itens && o.itens.length > 1 ? ` +${o.itens.length - 1}` : ""}` : "Justificar"}</button>`;
         };
         const nOrigemOs = x => new Set(x.blocos.filter(b => b.info.origem === "os").map(b => String(b.id))).size;
         const tagOrigem = n => n ? `<span class="op-orig" title="Técnico tirado do colaborador da OS (sem deslocamento nem execução registrados no nome dele) — pode ser fechamento interno">${n} pela OS</span>` : "";
@@ -1975,7 +2083,7 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
                   <td class="op-n">${r.d.atras + r.d.prev + r.d.campo || "—"}${r.d.atras ? `<div class="op-atras">${r.d.atras} atrasada${r.d.atras > 1 ? "s" : ""}</div>` : ""}</td>
                   <td class="op-n" title="${esc(r.cap.fonte)}">${r.cap.v}</td>
                   <td class="op-pcel">${r.cap.v ? barraPct(r.prodPct, "p") : "—"}</td><td class="op-pcel">${r.cap.v ? barraPct(r.geralPct, "g") : "—"}</td>
-                  <td class="op-just">${ojTem(r.chave) ? `<span>${esc(ojReg(r.chave).justificativa)}</span>${ojReg(r.chave).obs ? `<div class="acp-suave">${esc(String(ojReg(r.chave).obs).slice(0, 80))}</div>` : ""}` : `<span class="op-falta">sem justificativa</span>`}</td>
+                  <td class="op-just">${ojTem(r.chave) ? `<span>${esc(ojReg(r.chave).justificativa)}</span>${(ojReg(r.chave).itens || []).length > 1 || ojReg(r.chave).minutos ? `<div class="acp-suave">${(ojReg(r.chave).itens || []).length} justificativa${(ojReg(r.chave).itens || []).length > 1 ? "s" : ""}${ojReg(r.chave).minutos ? ` · ${ojDur(ojReg(r.chave).minutos)}` : ""}</div>` : ""}${ojReg(r.chave).obs ? `<div class="acp-suave">${esc(String(ojReg(r.chave).obs).slice(0, 80))}</div>` : ""}` : `<span class="op-falta">sem justificativa</span>`}</td>
                   <td>${btnOj(r.x)}</td>
                 </tr>${op.det === r.chave ? detalhe(r) : ""}`).join("") || `<tr><td colspan="10" class="acp-suave">Nenhum técnico neste recorte.</td></tr>`}</tbody>
             </table></div>
