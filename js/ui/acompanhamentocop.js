@@ -94,6 +94,8 @@
                     agenda: null, status: "", tecId: "", ultima: null, msgs: [] };
                 porOs.set(id, o);
             }
+            // 21/12 (copiar roteiro): coordenadas do cliente para o link do mapa
+            if (!o.lat) { const la = parseFloat(String(r.LATITUDE ?? "").replace(",", ".")), lo = parseFloat(String(r.LONGITUDE ?? "").replace(",", ".")); if (la && lo) { o.lat = la.toFixed(6); o.lng = lo.toFixed(6); } }   // vem "-22.23," às vezes
             const col = String(r["COLABORADOR RESPONSAVEL"] ?? "").trim();
             const hist = String(r.HISTARICO || "");
             // 26/11: mensagem registrada e "Alteração de dados da O.S." trazem o colaborador de QUEM ESCREVEU (atendente do COP),
@@ -416,6 +418,7 @@
         }
         const D0 = ehTodos() ? dadosTodos() : dadosDoGrupo(est.grupo);
         est.cidadesOpc = cidadesDoGrupo(D0);
+        est.D0 = D0;                         // 21/12: o "Copiar roteiro" usa todas as OS do técnico, sem o filtro de cidade
         const D = filtrarCidade(D0);
         est.gVis = D.g;                      // a timeline desenha só os técnicos que sobraram no filtro
         const tecSel = est.tec;
@@ -506,7 +509,7 @@
                   <b>${esc(nomeTec(t))}</b>${fora ? ` <span class="acp-fora-tag ${fora.situacao}" title="Escala (planilha)">${esc(rotFora(fora))}</span>` : ""}${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
                   <span class="acp-suave">${esc([g.todos ? nomeGrupoDoTec(t) : "", t.cidade, t.equipe].filter(Boolean).join(" · "))}${t.dupla ? ` · dupla ${esc(curto(t.dupla))}` : ""}</span>
                 </button>
-                <span class="acp-tec-num">${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
+                <span class="acp-tec-num">${nAg ? `<button type="button" class="acp-copiar acp-roteiro" data-ac-roteiro="${esc(chave)}" title="Copia o roteiro do dia (hora, OS, assunto, cliente, bairro e mapa) para mandar ao técnico no WhatsApp">📋 Copiar roteiro</button>` : ""}${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
                 ${htmlObsTec(t)}
                 <span class="acp-fones">${fs.length ? fs.map(f => `<span class="acp-fone"><a href="tel:+55${f}" title="Ligar">${foneFmt(f)}</a><button type="button" class="acp-copiar" data-ac-copiar="${f}" title="Copiar o número">Copiar</button><a class="acp-wa" href="https://wa.me/55${f}" target="_blank" rel="noopener" title="WhatsApp">WhatsApp</a></span>`).join("") : `<span class="acp-suave">sem telefone</span>`}</span>
               </li>`;
@@ -774,7 +777,7 @@
         return ordem.map(k => {
             const os = blocos.get(k);
             return `<div class="acp-card acp-bloco">
-              <div class="acp-card-tit">${esc(/^Sem|filial| · /.test(k) ? k : curto(k))} <span class="acp-suave">${os.length} OS</span>${(() => { const ob = obsDoTec(os[0].tec); return ob ? `<span class="acp-bloco-obs" title="Observação do dia">📝 ${esc(ob.texto)}</span>` : ""; })()}</div>
+              <div class="acp-card-tit">${esc(/^Sem|filial| · /.test(k) ? k : curto(k))} <span class="acp-suave">${os.length} OS</span>${os[0].tec ? `<button type="button" class="acp-copiar acp-roteiro" data-ac-roteiro="${esc(String(os[0].tec.id || os[0].tec.nome))}" title="Copia o roteiro do dia para mandar ao técnico no WhatsApp">📋 Copiar roteiro</button>` : ""}${(() => { const ob = obsDoTec(os[0].tec); return ob ? `<span class="acp-bloco-obs" title="Observação do dia">📝 ${esc(ob.texto)}</span>` : ""; })()}</div>
               <div class="acp-tab-wrap"><table class="acp-tab">
                 <thead><tr><th>Hora</th><th>OS</th><th>Cliente</th><th>Assunto</th><th>Bairro</th><th>Cidade</th><th>Status</th><th>Observações / última mensagem</th></tr></thead>
                 <tbody>${os.map(o => `<tr>
@@ -871,6 +874,39 @@
             b.textContent = "Copiado ✓"; b.classList.add("ok");
             setTimeout(() => { b.textContent = antes; b.classList.remove("ok"); }, 1500);
         });
+        on("[data-ac-roteiro]", "click", async e => {
+            e.stopPropagation();
+            const b = e.currentTarget, txt = textoRoteiro(b.dataset.acRoteiro), antes = b.textContent;
+            if (!txt) return;
+            await copiarTexto(txt);
+            b.textContent = "Copiado!"; b.classList.add("ok");
+            setTimeout(() => { b.textContent = antes; b.classList.remove("ok"); }, 1800);
+        });
+    }
+
+    // 21/12 (Murillo: "botão de copiar roteiro ... o atendente copiar o roteiro e mandar para o técnico"): texto para o
+    // WhatsApp com as OS agendadas do técnico no dia, em ordem de horário. Telefone/CPF do cliente e o texto das mensagens
+    // ficam de fora; vão só as etiquetas de observação (ex.: "Ligar antes", "Só à tarde") e o link do mapa (coordenadas da OS).
+    function textoRoteiro(chave) {
+        const D = est.D0; if (!D) return "";
+        const os = D.agendadas.filter(o => o.tec && String(o.tec.id || o.tec.nome) === chave).sort((a, b) => (a.agenda - b.agenda) || a.id.localeCompare(b.id));
+        if (!os.length) return "";
+        const t = os[0].tec;
+        const linhas = [`*Roteiro — ${nomeTec(t)}*`, `${rotuloDia()} · ${os.length} OS`];
+        os.forEach((o, i) => {
+            linhas.push("", `*${i + 1}) ${hora(o.agenda) || "sem hora"} · OS ${o.id}*`);
+            if (o.assunto) linhas.push(`Assunto: ${o.assunto}`);
+            if (o.cliente) linhas.push(`Cliente: ${o.cliente}`);
+            const lugar = [o.bairro, o.cidade].filter(Boolean).join(" — ");
+            if (lugar) linhas.push(`Bairro: ${lugar}`);
+            if (o.lat && o.lng) linhas.push(`Mapa: https://maps.google.com/?q=${o.lat},${o.lng}`);
+            if (o.obs && o.obs.length) linhas.push(`Obs.: ${o.obs.map(x => x.rot).join(" · ")}`);
+        });
+        return linhas.join("\n");
+    }
+    async function copiarTexto(txt) {
+        try { await navigator.clipboard.writeText(txt); }
+        catch { const t = document.createElement("textarea"); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
     }
 
     // ---------- edição dos grupos (admin) ----------
@@ -1194,6 +1230,8 @@ html[data-tema="dark"] .acp-cob-tag{background:#2e1065;color:#ddd6fe}
 .acp-copiar{border:1px solid var(--cor-borda);background:var(--cor-fundo);color:var(--cor-texto-suave);border-radius:999px;padding:1px 8px;font:inherit;font-size:.72rem;cursor:pointer}
 .acp-copiar:hover{border-color:var(--cor-primaria);color:var(--cor-primaria)}
 .acp-copiar.ok{border-color:#15803d;color:#15803d}
+.acp-roteiro{white-space:nowrap;font-weight:600}
+.acp-card-tit .acp-roteiro{margin-left:8px}
 .acp-copiar-todos{margin-left:auto;font-size:.76rem;padding:3px 10px;font-weight:600}
 .acp-pill{display:inline-block;min-width:22px;text-align:center;padding:1px 7px;border-radius:999px;font-size:.76rem;font-weight:700;background:color-mix(in srgb,var(--cor-primaria) 14%,transparent);color:var(--cor-primaria)}
 .acp-pill.re{background:#fee2e2;color:#b91c1c}
