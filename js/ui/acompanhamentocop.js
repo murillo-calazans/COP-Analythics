@@ -509,7 +509,7 @@
                   <b>${esc(nomeTec(t))}</b>${fora ? ` <span class="acp-fora-tag ${fora.situacao}" title="Escala (planilha)">${esc(rotFora(fora))}</span>` : ""}${emprestadoDe(g, t) ? ` <span class="acp-cob-tag" title="Cobertura: veio do ${esc(emprestadoDe(g, t).de)} neste dia">⇄ ${esc(nomeCurtoGrupo(emprestadoDe(g, t).de))}</span>` : ""}
                   <span class="acp-suave">${esc([g.todos ? nomeGrupoDoTec(t) : "", t.cidade, t.equipe].filter(Boolean).join(" · "))}${t.dupla ? ` · dupla ${esc(curto(t.dupla))}` : ""}</span>
                 </button>
-                <span class="acp-tec-num">${nAg ? `<button type="button" class="acp-copiar acp-roteiro" data-ac-roteiro="${esc(chave)}" title="Copia o roteiro do dia (hora, OS, assunto, cliente, bairro e mapa) para mandar ao técnico no WhatsApp">📋 Copiar roteiro</button>` : ""}${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
+                <span class="acp-tec-num">${nAg ? `<button type="button" class="acp-copiar acp-roteiro" data-ac-roteiro="${esc(chave)}" aria-label="Copiar roteiro" title="Copiar roteiro — copia o roteiro do dia (hora, OS, assunto, cliente, bairro e mapa) para mandar ao técnico no WhatsApp">📋<span class="acp-rot-txt"> Copiar roteiro</span></button>` : ""}${nAg ? `<span class="acp-pill" title="OS agendadas">${nAg}</span>` : ""}${nRe ? `<span class="acp-pill re" title="Reagendadas">${nRe}↺</span>` : ""}${obsDoTec(t) || est.obsEditando === chave ? "" : `<button type="button" class="acp-obs-add" data-ac-obs="${esc(chave)}" title="Observação do dia (carro quebrado, problema de rota…)">+ obs</button>`}</span>
                 ${htmlObsTec(t)}
                 <span class="acp-fones">${fs.length ? fs.map(f => `<span class="acp-fone"><a href="tel:+55${f}" title="Ligar">${foneFmt(f)}</a><button type="button" class="acp-copiar" data-ac-copiar="${f}" title="Copiar o número">Copiar</button><a class="acp-wa" href="https://wa.me/55${f}" target="_blank" rel="noopener" title="WhatsApp">WhatsApp</a></span>`).join("") : `<span class="acp-suave">sem telefone</span>`}</span>
               </li>`;
@@ -876,11 +876,12 @@
         });
         on("[data-ac-roteiro]", "click", async e => {
             e.stopPropagation();
-            const b = e.currentTarget, txt = textoRoteiro(b.dataset.acRoteiro), antes = b.textContent;
+            const b = e.currentTarget, txt = textoRoteiro(b.dataset.acRoteiro), antes = b.innerHTML;
             if (!txt) return;
             await copiarTexto(txt);
-            b.textContent = "Copiado!"; b.classList.add("ok");
-            setTimeout(() => { b.textContent = antes; b.classList.remove("ok"); }, 1800);
+            // 21/12: na lista de técnicos o botão pode estar só com o ícone (coluna estreita) — o aviso segue o mesmo formato
+            b.innerHTML = b.querySelector(".acp-rot-txt") ? `✓<span class="acp-rot-txt"> Copiado!</span>` : "Copiado!"; b.classList.add("ok");
+            setTimeout(() => { b.innerHTML = antes; b.classList.remove("ok"); }, 1800);
         });
     }
 
@@ -1217,12 +1218,12 @@ html[data-tema="dark"] .acp-cob-tag{background:#2e1065;color:#ddd6fe}
 .acp-vazio{color:var(--cor-texto-suave);text-align:center;padding:26px}
 .acp-tecs{position:sticky;top:12px;max-height:calc(100vh - 40px);overflow:auto}
 .acp-tecs ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
-.acp-tec{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:8px 6px;border-bottom:1px solid var(--cor-borda);border-radius:8px}
+.acp-tec{display:grid;grid-template-columns:minmax(175px,1fr) auto;gap:2px 8px;padding:8px 6px;border-bottom:1px solid var(--cor-borda);border-radius:8px}
 .acp-tec:last-child{border-bottom:0}
 .acp-tec.on{background:color-mix(in srgb,var(--cor-primaria) 10%,transparent)}
 .acp-tec-nome{all:unset;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;min-width:0}
 .acp-tec-nome .acp-suave{width:100%;padding-left:15px;font-size:.76rem}
-.acp-tec-num{display:flex;gap:4px;align-items:flex-start}
+.acp-tec-num{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;align-items:flex-start}
 .acp-fones{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 10px;padding-left:15px;font-size:.82rem}
 .acp-fones a{color:var(--cor-primaria);text-decoration:none;font-variant-numeric:tabular-nums}
 .acp-fones a.acp-wa{color:#15803d;font-size:.76rem}
@@ -1231,6 +1232,12 @@ html[data-tema="dark"] .acp-cob-tag{background:#2e1065;color:#ddd6fe}
 .acp-copiar:hover{border-color:var(--cor-primaria);color:var(--cor-primaria)}
 .acp-copiar.ok{border-color:#15803d;color:#15803d}
 .acp-roteiro{white-space:nowrap;font-weight:600}
+/* 21/12 (regressão do v16): o botão espremia o nome do técnico — o nome fica com no mínimo 175px, os botões quebram linha
+   à direita; com a lista estreita (até 340px) o "Copiar roteiro" vira só o ícone 📋 (o texto fica no tooltip) e, bem
+   estreita (até 300px), os botões descem para a linha de baixo do nome */
+.acp-tecs{container-type:inline-size}
+@container (max-width:340px){.acp-tec .acp-rot-txt{display:none}}
+@container (max-width:300px){.acp-tec{grid-template-columns:1fr}.acp-tec-num{justify-content:flex-start;padding-left:15px;grid-row:2}}
 .acp-card-tit .acp-roteiro{margin-left:8px}
 .acp-copiar-todos{margin-left:auto;font-size:.76rem;padding:3px 10px;font-weight:600}
 .acp-pill{display:inline-block;min-width:22px;text-align:center;padding:1px 7px;border-radius:999px;font-size:.76rem;font-weight:700;background:color-mix(in srgb,var(--cor-primaria) 14%,transparent);color:var(--cor-primaria)}
