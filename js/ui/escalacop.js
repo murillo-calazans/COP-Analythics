@@ -213,7 +213,7 @@
         let corpo;
         if (est.aba === "meu") corpo = `${vercomo}${meuCop(pessoa)}<h2 class="secao">Painel do COP</h2>${hojeNoCop()}`;
         else corpo = `${hojeNoCop()}<div class="card"><div class="tit">Escala de ${MESES[ini.getMonth()]} de ${ini.getFullYear()}
-              <span class="nav"><button class="btn" id="ecPrev">‹</button><button class="btn" id="ecHoje">Hoje</button><button class="btn" id="ecNext">›</button>${podeEditar() ? '<button class="btn prim" id="ecNovo">+ Colaborador</button>' : ""}</span></div>
+              <span class="nav"><button class="btn" id="ecPrev">‹</button><button class="btn" id="ecHoje">Hoje</button><button class="btn" id="ecNext">›</button><button class="btn" id="ecExportar" title="Baixa a escala do mês (abre no navegador; tem Baixar PDF e Baixar planilha)">⬇ Exportar escala</button>${podeEditar() ? '<button class="btn prim" id="ecNovo">+ Colaborador</button>' : ""}</span></div>
               <div class="suave">${podeEditar() ? "Clique no nome para o cadastro (horário padrão, login, férias), no dia para folga/horário, no cabeçalho do dia para feriado e observação." : "Só admin e editor alteram a escala."}${ini < INICIO_5X2 ? " Antes de 16/12/2026 só existem os plantões de fim de semana." : ""}</div>
               ${gradeMes(podeEditar())}${foraDaGrade()}</div>`;
         $("ecConteudo").innerHTML = teste + abas + corpo;
@@ -223,6 +223,7 @@
             $("ecPrev").onclick = () => { est.mes.setMonth(est.mes.getMonth() - 1); render(); };
             $("ecNext").onclick = () => { est.mes.setMonth(est.mes.getMonth() + 1); render(); };
             $("ecHoje").onclick = () => { est.mes = new Date(h.getFullYear(), h.getMonth(), 1); render(); };
+            $("ecExportar").onclick = exportarMes;
         }
         if (podeEditar() && est.aba === "escala") {
             if ($("ecNovo")) $("ecNovo").onclick = () => modalColab(null);
@@ -232,6 +233,71 @@
             document.querySelectorAll(".editavel th[data-dia]").forEach(th => th.onclick = () => modalInfoDia(deIso(th.dataset.dia)));
         }
         avisarAltura();
+    }
+
+    // ======================= exportar (22/12) =======================
+    // Murillo: "na escala do meu setor nao está com a opção de exportar a escala". Mesmo jeito da escala técnica
+    // (escala.html "Exportar escala"): baixa um HTML autônomo do mês aberto com "Baixar PDF" (imprimir) e, além disso,
+    // "Baixar planilha" (CSV com ; e BOM, abre no Excel). Usa só o que já está carregado: nenhuma consulta a mais no banco.
+    function textoCelula(p) {
+        if (!p) return "—";
+        if (p.situacao === "trabalha") return `${p.entrada || ""}–${p.saida || ""}${p.almoco ? ` (almoço ${p.almoco})` : ""}`;
+        return ROT[p.situacao] || p.texto || p.situacao;
+    }
+    function baixar(nome, conteudo, tipo) {
+        const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+        const a = document.createElement("a"); a.href = url; a.download = nome;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function exportarMes() {
+        const ini = new Date(est.mes), fim = new Date(ini.getFullYear(), ini.getMonth() + 1, 0);
+        const pessoas = naEscala(), titulo = `Escala do COP — ${MESES[ini.getMonth()]} de ${ini.getFullYear()}`;
+        const doMes = []; for (let d = new Date(ini); d <= fim; d.setDate(d.getDate() + 1)) doMes.push(new Date(d));
+        // planilha: uma linha por colaborador, uma coluna por dia do mês
+        const cq = t => `"${String(t).replace(/"/g, '""')}"`;
+        const csv = "﻿" + [["Colaborador", ...doMes.map(d => `${DC[d.getDay()]} ${dmy(d)}`)].map(cq).join(";"),
+            ...pessoas.map(c => [c.nome, ...doMes.map(d => textoCelula(celula(c, d)))].map(cq).join(";")),
+            ["Feriado/observação", ...doMes.map(d => { const x = infoDia(d); return [x.feriado, x.obs].filter(Boolean).join(" — "); })].map(cq).join(";")].join("\r\n");
+        // grade por semana (igual à tela, sem a edição)
+        let semanas = "";
+        for (let s = segunda(ini); s <= fim; s.setDate(s.getDate() + 7)) {
+            const ds = []; for (let i = 0; i < 7; i++) { const d = new Date(s); d.setDate(d.getDate() + i); ds.push(d); }
+            const fora = d => d.getMonth() !== ini.getMonth() ? " foram" : "";
+            const cab = ds.map(d => { const { feriado, obs } = infoDia(d); const n = pessoas.filter(c => { const p = celula(c, d); return p && p.situacao === "trabalha"; }).length;
+                return `<th class="${ehFds(d) ? "fds" : ""}${fora(d)}">${DC[d.getDay()]} ${dm(d)}<small>${n} no COP</small>${feriado || obs ? `<em>${esc([feriado, obs].filter(Boolean).join(" — "))}</em>` : ""}</th>`; }).join("");
+            const corpo = pessoas.map(c => `<tr><td class="nome">${esc(c.nome)}</td>${ds.map(d => { const p = celula(c, d);
+                const cl = (!p ? "off" : p.situacao === "trabalha" ? "trab" : p.situacao) + (ehFds(d) ? " fds" : "") + fora(d);
+                if (p && p.situacao === "trabalha") return `<td class="${cl}"><b>${esc(p.entrada || "")}–${esc(p.saida || "")}</b>${p.almoco ? `<small>almoço ${esc(p.almoco)}</small>` : ""}</td>`;
+                return `<td class="${cl}">${esc(textoCelula(p))}</td>`; }).join("")}</tr>`).join("");
+            semanas += `<section class="semana"><h3>Semana de ${dm(ds[0])} a ${dmy(ds[6])}</h3><table><thead><tr><th class="nomec">Colaborador</th>${cab}</tr></thead><tbody>${corpo}</tbody></table></section>`;
+        }
+        const foraGrade = est.colabs.filter(c => c.ativo && !c.na_escala).sort((a, b) => a.ordem - b.ordem).map(c => {
+            const fe = est.ferias.filter(x => x.colaborador_id === c.id && deIso(x.fim) >= ini && deIso(x.inicio) <= fim).map(x => `férias ${dm(deIso(x.inicio))} a ${dm(deIso(x.fim))}`).join(", ");
+            return esc(c.nome) + (fe ? " · " + esc(fe) : ""); });
+        const css = `*{box-sizing:border-box;font-family:"Segoe UI",Arial,sans-serif}body{margin:0;padding:20px;background:#eef1f6;color:#161d2b}
+            .bar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:#fff;border:1px solid #dfe4ec;border-radius:12px;padding:10px 14px;margin-bottom:18px}
+            .bar span{font-size:12px;color:#6b768c}.bar button{border:0;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;background:#173a68;color:#fff;margin-left:6px}
+            h1{font-size:20px;margin:0 0 4px}.sub{font-size:12px;color:#6b768c;margin-bottom:14px}
+            .semana{background:#fff;border:1px solid #dfe4ec;border-radius:12px;padding:10px 12px;margin-bottom:14px;break-inside:avoid}
+            .semana h3{font-size:13px;margin:0 0 6px;color:#6b768c}table{width:100%;border-collapse:separate;border-spacing:3px;font-size:12px;table-layout:fixed}
+            th{font-size:11px;color:#6b768c;padding:4px;text-align:center;vertical-align:top}th small{display:block;font-weight:400}th em{display:block;font-style:normal;color:#b45309;font-weight:700}
+            th.nomec{text-align:left;width:150px}th.fds{background:#fff7ed;border-radius:6px}
+            td{text-align:center;padding:5px 3px;border-radius:6px;background:#f7f8fb;color:#6b768c}td small{display:block;font-size:10px;color:#6b768c}
+            td.nome{background:transparent;color:#161d2b;font-weight:600;text-align:left;white-space:nowrap}
+            td.trab{background:#dbeafe;color:#161d2b}td.folga{background:#e2e8f0;color:#475569;font-weight:700}td.ferias{background:#d1fae5;color:#047857;font-weight:700}
+            td.atestado{background:#fee2e2;color:#b91c1c;font-weight:700}td.outro{background:#cffafe;color:#0e7490;font-weight:700}td.off.fds{background:#fff7ed}
+            .foram{opacity:.45}.fora{font-size:12px;color:#6b768c}
+            @media print{body{background:#fff;padding:0}.no-print{display:none}.semana{border:0;padding:0}@page{size:A4 landscape;margin:10mm}}`;
+        const csvB64 = btoa(unescape(encodeURIComponent(csv)));
+        const nomeBase = `escala-cop_${ini.getFullYear()}-${z(ini.getMonth() + 1)}`;
+        const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(titulo)}</title><style>${css}</style></head><body>
+            <div class="bar no-print"><span>Imprime em A4 deitado · a planilha abre no Excel</span><div><button onclick="window.print()">Baixar PDF</button><button id="bxCsv">Baixar planilha</button></div></div>
+            <h1>${esc(titulo)}</h1><div class="sub">Gerado em ${dmy(hoje0())} · COP Analytics</div>${semanas}
+            ${foraGrade.length ? `<div class="fora"><b>Fora da grade (sem horário/dia fixo):</b> ${foraGrade.join(" · ")}</div>` : ""}
+            <script>document.getElementById("bxCsv").onclick=function(){var b=atob("${csvB64}"),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);
+            var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([u],{type:"text/csv;charset=utf-8"}));a.download="${nomeBase}.csv";document.body.appendChild(a);a.click();a.remove();};<\/script></body></html>`;
+        baixar(nomeBase + ".html", html, "text/html;charset=utf-8");
     }
 
     // ======================= modais (mesmo jeito da escala técnica) =======================
