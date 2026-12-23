@@ -11,6 +11,9 @@
 // 23/12 (v11, Murillo: "não quero nada perdido na agenda"): seção "➡️ Não cabem" por terceira (reagendarCop tipo semVaga, Manter/Retirar),
 // "✋ Sem nova data – COP combina" (naoCabem sem reagendar), avisos do robô, excedente da área, botão com a contagem e, depois do OK,
 // a lista de contato (reagendadasSemVaga / naoReagendadas / semDataContato). Sem esses campos (robô antigo) a tela fica como antes.
+// 23/12 (v12, Murillo: "já travar as vagas de dois dias para frente pensando nas ordens que não serão feitas"; aprovação 60 do robô):
+// bloco "🔒 Vagas travadas" (P.travas: dia, terceira, area, n, taxa, programadas, capacidade, ocupadas, livres, reagendadas), selo na
+// área (a.reagSemVaga), chip na já marcada (i.reagSemVaga = "dd/mm") e Retirar = D+2 ou o próximo dia com vaga (i.retiradaPara).
 (function () {
     "use strict";
 
@@ -106,6 +109,21 @@
     const svVai = r => !r.feito && estado.reg?.resultado?.porOs?.[r.id] !== "ok" && estado.escolhas.itens[r.id]?.manter !== false;
     const svConta = P => (P.terceiras || []).reduce((s, t) => s + svDe(t).filter(svVai).length, 0);
     const semAst = s => String(s ?? "").replace(/\*/g, "");
+    // 23/12 (v12): vagas travadas no próximo dia útil — só as com trava (n) ou reagendadas para lá
+    function htmlTravas(P) {
+        const tv = (Array.isArray(P.travas) ? P.travas : []).filter(x => x && (Number(x.n) > 0 || Number(x.reagendadas) > 0));
+        if (!tv.length) return "";
+        const varias = new Set(tv.map(x => x.terceira)).size > 1;
+        const lin = x => {
+            const d = /^\d{4}-\d\d-\d\d/.test(String(x.dia || "")) ? `${DIAS[new Date(x.dia + "T12:00").getDay()]} ${x.dia.slice(8, 10)}/${x.dia.slice(5, 7)}` : esc(x.dia || "");
+            const partes = [`<b>${Number(x.n) || 0} travada${Number(x.n) === 1 ? "" : "s"}</b> p/ sobras${x.taxa != null ? ` (${esc(x.taxa)}% de ${esc(x.programadas ?? "?")})` : ""}`];
+            if (Number(x.reagendadas) > 0) partes.push(`${x.reagendadas} reagendada${x.reagendadas === 1 ? "" : "s"}`);
+            return `<div>${d} · ${varias ? esc(x.terceira) + " – " : ""}${esc(x.area)}: ${partes.join(" + ")}`
+                + `${x.capacidade != null ? ` · ocupadas ${x.ocupadas ?? "?"}/${esc(x.capacidade)}` : ""}${x.livres != null ? ` · livres ${esc(x.livres)}` : ""}</div>`;
+        };
+        return `<div class="pa-travas"><div class="pa-travas-cab">🔒 Vagas travadas <span class="pa-sub">– guardadas para o que não for feito em ${esc(String(P.alvoBR || "").slice(0, 5))} e para as reagendadas</span></div>${tv.map(lin).join("")}</div>`;
+    }
+    const paraRetirada = i => i.retiradaPara ? esc(String(i.retiradaPara).slice(0, 5)) : `${rotuloD2(estado.reg.dia)} ou o próximo dia com vaga`;
 
     const CSS = `
 #${SEC} .pa-topo{ display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; margin-bottom:14px; }
@@ -213,6 +231,11 @@ html[data-tema="dark"] #${SEC} .pa-prog-pct, html[data-tema="dark"] #${SEC} .pa-
 @media (prefers-reduced-motion:reduce){ #${SEC} .pa-prog-trilho i{ animation:none; transition:none; } }
 #${SEC} .pa-avisos{ background:#fffbeb; border:1px solid #fde68a; color:#92400e; border-radius:10px; padding:9px 12px; margin-bottom:12px; font-size:13px; }
 #${SEC} .pa-avisos div+div{ margin-top:4px; }
+#${SEC} .pa-travas{ background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; border-radius:10px; padding:9px 12px; margin-bottom:12px; font-size:13px; }
+#${SEC} .pa-travas div+div{ margin-top:3px; } #${SEC} .pa-travas-cab{ font-weight:700; margin-bottom:5px; }
+html[data-tema="dark"] #${SEC} .pa-travas{ background:rgba(59,130,246,.1); border-color:rgba(59,130,246,.35); color:#bfdbfe; }
+#${SEC} .pa-chip.trav{ color:#1e3a8a; background:#dbeafe; border-color:#93c5fd; font-weight:600; }
+#${SEC} .pa-trav{ font-size:12px; font-weight:700; color:#1e3a8a; background:#dbeafe; border:1px solid #93c5fd; border-radius:99px; padding:2px 9px; }
 html[data-tema="dark"] #${SEC} .pa-avisos{ background:rgba(245,158,11,.1); border-color:rgba(245,158,11,.35); color:#fcd34d; }
 #${SEC} .pa-sv{ background:var(--cor-fundo-card); border:1px solid rgba(8,145,178,.45); border-radius:12px; margin-bottom:16px; overflow:hidden; }
 #${SEC} .pa-sv h4{ margin:0; padding:10px 16px; background:rgba(8,145,178,.08); color:#0e7490; font-size:14px; }
@@ -288,11 +311,11 @@ html[data-tema="dark"] #${SEC} .pa-sv h4{ color:#67e8f9; } html[data-tema="dark"
     function ladoDireito(i, k) {
         const res = estado.reg.resultado?.porOs?.[i.id];
         if (i.ja) {   // 21/12: já marcada — padrão Manter; Retirar = robô reagenda p/ D+2
-            if (resJa(i) === "ok") return `<span class="pa-res ok">↪ reagendada p/ ${rotuloD2(estado.reg.dia)}</span>`;
+            if (resJa(i) === "ok") return `<span class="pa-res ok">↪ reagendada p/ ${paraRetirada(i)}</span>`;
             if (resJa(i) && !editavel()) return `<span class="pa-res erro">❌ não reagendou: ${esc(resJa(i))}</span>`;
             const ej = estado.escolhas.itens[i.id] || { manter: true };
-            if (!editavel()) return `<span class="pa-res cinza" title="${i.reag ? "reagendada hoje" : "já estava marcada"}">${ej.manter ? `✅ já marcada${i.reag ? " · 🔁 hoje" : ""}` : `⏳ reagendar p/ ${rotuloD2(estado.reg.dia)}`}</span>`;
-            return `<span class="pa-tog"><button class="m ${ej.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!ej.manter ? "on" : ""}" data-r="${k}" title="O robô reagenda para ${rotuloD2(estado.reg.dia)} (D+2), mesma terceira, na filial da área">Retirar (D+2)</button></span>`;
+            if (!editavel()) return `<span class="pa-res cinza" title="${i.reag ? "reagendada hoje" : "já estava marcada"}">${ej.manter ? `✅ já marcada${i.reag ? " · 🔁 hoje" : ""}` : `⏳ reagendar p/ ${paraRetirada(i)}`}</span>`;
+            return `<span class="pa-tog"><button class="m ${ej.manter ? "on" : ""}" data-m="${k}">Manter</button><button class="r ${!ej.manter ? "on" : ""}" data-r="${k}" title="O robô reagenda para ${rotuloD2(estado.reg.dia)} (D+2) ou o próximo dia com vaga, mesma terceira, na filial da área">Retirar (D+2)</button></span>`;
         }
         if (i.feito || res === "ok") return `<span class="pa-res ok">✅ agendada</span>`;
         const e = estado.escolhas.itens[i.id] || { manter: true };
@@ -308,7 +331,8 @@ html[data-tema="dark"] #${SEC} .pa-sv h4{ color:#67e8f9; } html[data-tema="dark"
         const tAtual = (estado.reg.proposta.terceiras[estado.aba] || {}).nome;
         const extra = (e?.obs ? `<span class="pa-chip cop" title="Vai na mensagem da OS no IXC e no grupo da terceira">📝 ${esc(e.obs)}</span>` : "")
             + (e?.para && e.para !== tAtual ? `<span class="pa-chip troca">➡️ agendar com a ${esc(e.para)}</span>` : "")
-            + (i.ja && e && !e.manter && resJa(i) !== "ok" ? `<span class="pa-chip d2">↪ reagendar p/ ${rotuloD2(estado.reg.dia)} (D+2)</span>` : "");
+            + (i.ja && e && !e.manter && resJa(i) !== "ok" ? `<span class="pa-chip d2">↪ reagendar p/ ${rotuloD2(estado.reg.dia)} (D+2) ou o próximo dia com vaga</span>` : "")
+            + (i.ja && i.reagSemVaga ? `<span class="pa-chip trav" title="Veio para este dia por falta de vaga e ocupa uma vaga travada">🔒 reagendada sem vaga em ${esc(i.reagSemVaga)}</span>` : "");
         let h = `<div class="pa-linha ${i.ja ? "ja" : ""} ${ret ? "ret" : ""} ${e?.para && e.para !== tAtual ? "trocada" : ""}">${hora}
             <button class="pa-os" data-os="${k}" title="ver mensagens">${k}</button>
             <span class="pa-bairro">${esc(i.bairro)}${i.rota ? ` <span class="pa-sub">${esc(i.rota)}</span>` : ""}</span>
@@ -405,6 +429,7 @@ html[data-tema="dark"] #${SEC} .pa-sv h4{ color:#67e8f9; } html[data-tema="dark"
         if (!podeEditar()) h += `<div class="pa-aviso">Só leitura – quem é admin/editor revisa e começa o agendamento.</div>`;
         // 23/12: avisos do robô (ex.: proposta de um dia anterior não executada)
         if (Array.isArray(P.avisos) && P.avisos.length) h += `<div class="pa-avisos">${P.avisos.map(a => `<div>⚠️ ${esc(a)}</div>`).join("")}</div>`;
+        h += htmlTravas(P);   // 23/12 (v12)
         // resultado (mensagens dos grupos e contato)
         if (r.status === "feita" && r.resultado) {
             const R = r.resultado;
@@ -448,14 +473,15 @@ html[data-tema="dark"] #${SEC} .pa-sv h4{ color:#67e8f9; } html[data-tema="dark"
                 <span class="pa-vagas">vagas <input type="number" min="0" value="${cap}" data-cap="${esc(chaveCap(t, a))}" ${editavel() ? "" : "disabled"}></span>
                 <span class="pa-vagas"><span class="pa-barra ${cls}"><i style="width:${pct}%"></i></span><span class="pa-uso">${u}/${cap}</span></span>
                 ${u > cap ? `<span class="pa-alerta-t">passou ${u - cap} da capacidade</span>` : u < cap ? `<span class="pa-sub">${cap - u} vaga(s) livre(s)</span>` : ""}
-                ${a.excedente > 0 ? `<span class="pa-exc" title="As OS que já estavam marcadas para este dia passam da capacidade da área">⚠️ já marcadas passam ${a.excedente} da capacidade</span>` : ""}</div>`;
+                ${a.excedente > 0 ? `<span class="pa-exc" title="As OS que já estavam marcadas para este dia passam da capacidade da área">⚠️ já marcadas passam ${a.excedente} da capacidade</span>` : ""}
+                ${a.reagSemVaga > 0 ? `<span class="pa-trav" title="Já marcadas que vieram de outro dia por falta de vaga">🔒 ${a.reagSemVaga} travada${a.reagSemVaga === 1 ? "" : "s"} (reagendadas sem vaga)</span>` : ""}</div>`;
             // 01/12: encaixe só instalação — o robô avisa quando não há instalação para preencher as vagas
             if (a.rotasInfo) h += `<div class="pa-sub" style="padding:8px 16px 0">🗺️ ${esc(a.rotasInfo)}</div>`;
             if (a.avisoInst) h += `<div class="pa-aviso">⚠️ ${esc(a.avisoInst)}</div>`;
             const pos = a.itens.filter(ehPos), ja = a.itens.filter(i => i.ja && !ehPos(i)), nov = a.itens.filter(i => !i.ja && !ehPos(i));
             const add = estado.escolhas.adicionadas.filter(n => n.terceira === t.nome && n.area === a.nome);
             if (pos.length) { h += `<div class="pa-secao pos">🛠️ Reparo pós-instalação (${pos.length}) – garantia, não ocupa vaga</div>`; pos.forEach(i => h += linha(i)); }
-            if (ja.length) { h += `<div class="pa-secao">Já marcadas (${ja.length})${editavel() ? " – padrão Manter; Retirar reagenda para D+2" : ""}</div>`; ja.forEach(i => h += linha(i)); }
+            if (ja.length) { h += `<div class="pa-secao">Já marcadas (${ja.length})${editavel() ? " – padrão Manter; Retirar reagenda para D+2 ou o próximo dia com vaga" : ""}</div>`; ja.forEach(i => h += linha(i)); }
             h += `<div class="pa-secao">Para agendar (${nov.filter(i => i.feito || estado.escolhas.itens[i.id]?.manter !== false).length + add.length} de ${nov.length + add.length})</div>`;
             if (!nov.length && !add.length) h += `<div class="pa-linha" style="display:block;color:var(--cor-texto-suave)">Nenhuma OS nova nesta área.</div>`;
             nov.forEach(i => h += linha(i));
