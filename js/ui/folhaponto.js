@@ -3,7 +3,8 @@
 // / "só os colaboradores do COP" / "para não ocupar o banco a folha pode ficar dentro do OneDrive, porque depois
 // preciso mandar para o RH — uma pasta para cada colaborador com o ano e os meses e a folha por mês, e se teve atestado também".
 //
-// Os PDFs ficam no OneDrive:  ...\03 - ESPELHO DE PONTO\<AAAA>\<Colaborador>\<MM - Mês>\  (folha + atestados)
+// Os PDFs ficam no OneDrive:  ...\03 - ESPELHO DE PONTO\<Colaborador>\<AAAA>\MM - <Colaborador> COP.pdf  (+ atestados)
+// (23/12: estrutura nova, por colaborador e ano; o pacote do RH fica em _RH\<AAAA>\MM - MÊS - COP - assinado.zip)
 // 23/12 (Murillo): "Ao final eu tenho que assinar todos para poder mandar para o RH assinado por mim. Os que estão de
 // férias somente eu assino." -> admin "Assinar como gestor" (um a um ou todas as prontas); férias pela Escala do COP
 // (cop_ferias, metade ou mais do período 21→20) = só o gestor; o robô grava o comprovante e o pacote do RH.
@@ -29,7 +30,8 @@
     const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const z = n => String(n).padStart(2, "0");
     const rotMes = c => { const [a, m] = c.split("-"); return `${MESES[+m - 1]}/${a}`; };
-    const pastaMes = c => { const [a, m] = c.split("-"); return `${m} - ${MESES[+m - 1]}`; };   // 23/12: o link já é a pasta dele dentro do ano
+    const nomeFolha = (nome, c) => `${c.split("-")[1]} - ${nome} COP.pdf`;   // 23/12: <Colaborador>\<AAAA>\MM - <Colaborador> COP.pdf
+    const pastaMes = (nome, c) => `${c.split("-")[0]} › ${nomeFolha(nome, c)}`;   // o link é a pasta dele (com os anos dentro)
     const dataHora = iso => { const d = new Date(iso); return `${d.toLocaleDateString("pt-BR")} às ${z(d.getHours())}:${z(d.getMinutes())}`; };
     const ultimosMeses = n => { const r = [], d = new Date(); d.setDate(1); for (let i = 0; i < n; i++) { r.push(`${d.getFullYear()}-${z(d.getMonth() + 1)}`); d.setMonth(d.getMonth() - 1); } return r; };
     // 06/12 (Murillo): a folha do mês fica disponível a partir do dia 22 e tem que estar assinada até o dia 05 do mês seguinte
@@ -70,15 +72,15 @@
         const arquivos = [];
         for (const c of colabs) for (const comp of [m0, m1]) {
             if (c.usuario === "u-4" && comp === m0) continue;          // Guilherme: folha do mês ainda não está na pasta
-            arquivos.push({ usuario: c.usuario, competencia: comp, tipo: "folha", nome_arquivo: `Folha de ponto ${comp}.pdf`, sha256: h(c.usuario + comp) });
+            arquivos.push({ usuario: c.usuario, competencia: comp, tipo: "folha", nome_arquivo: nomeFolha(c.nome, comp), sha256: h(c.usuario + comp) });
         }
         arquivos.push({ usuario: "u-2", competencia: m0, tipo: "atestado", nome_arquivo: "Atestado 12-11.pdf", sha256: h("at1") });
         arquivos.push({ usuario: "u-3", competencia: m1, tipo: "atestado", nome_arquivo: "Atestado 03-10.jpg", sha256: h("at2") });
         const assin = [
-            { usuario: "u-1", competencia: m1, arquivo_nome: `Folha de ponto ${m1}.pdf`, arquivo_sha256: h("u-1" + m1), assinado_em: new Date(Date.now() - 30 * 864e5).toISOString(), user_agent: "Chrome / Windows", ip: "177.0.0.1" },
-            { usuario: "u-2", competencia: m1, arquivo_nome: `Folha de ponto ${m1}.pdf`, arquivo_sha256: h("u-2" + m1), assinado_em: new Date(Date.now() - 29 * 864e5).toISOString(), user_agent: "Chrome / Android", ip: "177.0.0.2" },
-            { usuario: "u-3", competencia: m1, arquivo_nome: `Folha de ponto ${m1}.pdf`, arquivo_sha256: h("u-3" + m1), assinado_em: new Date(Date.now() - 28 * 864e5).toISOString(), user_agent: "Edge / Windows", ip: "177.0.0.3" },
-            { usuario: "u-1", competencia: m0, arquivo_nome: `Folha de ponto ${m0}.pdf`, arquivo_sha256: h("u-1" + m0), assinado_em: new Date(Date.now() - 2 * 864e5).toISOString(), user_agent: "Chrome / Windows", ip: "177.0.0.1" }
+            { usuario: "u-1", competencia: m1, arquivo_nome: nomeFolha("Letícia Barroso", m1), arquivo_sha256: h("u-1" + m1), assinado_em: new Date(Date.now() - 30 * 864e5).toISOString(), user_agent: "Chrome / Windows", ip: "177.0.0.1" },
+            { usuario: "u-2", competencia: m1, arquivo_nome: nomeFolha("Rayane Souza", m1), arquivo_sha256: h("u-2" + m1), assinado_em: new Date(Date.now() - 29 * 864e5).toISOString(), user_agent: "Chrome / Android", ip: "177.0.0.2" },
+            { usuario: "u-3", competencia: m1, arquivo_nome: nomeFolha("Rafael Lima", m1), arquivo_sha256: h("u-3" + m1), assinado_em: new Date(Date.now() - 28 * 864e5).toISOString(), user_agent: "Edge / Windows", ip: "177.0.0.3" },
+            { usuario: "u-1", competencia: m0, arquivo_nome: nomeFolha("Letícia Barroso", m0), arquivo_sha256: h("u-1" + m0), assinado_em: new Date(Date.now() - 2 * 864e5).toISOString(), user_agent: "Chrome / Windows", ip: "177.0.0.1" }
         ];
         const gestor = ["u-1", "u-2", "u-3"].map((u, i) => ({ usuario: u, competencia: m1, gestor_nome: "Murillo (admin)", motivo: "colaborador_assinou", arquivo_sha256: h(u + m1), assinado_em: new Date(Date.now() - (20 - i) * 864e5).toISOString() }));
         return { usuarios, colabs, arquivos, assin, gestor, escala, ferias };
@@ -227,7 +229,7 @@
                 : atrasada(c) ? `<span class="tag atraso">Atrasada — venceu em ${dm(prazo(c))}</span>`
                 : `<span class="tag falta">Assinar até ${dm(prazo(c))}</span>`;
             const arquivos = lista.length ? `<div class="arqs">${lista.map(x => `<div class="arq"><i class="${x.tipo}">${x.tipo === "folha" ? "FOLHA" : x.tipo === "atestado" ? "ATESTADO" : "ARQUIVO"}</i>${esc(x.nome_arquivo)}</div>`).join("")}</div>` : "";
-            const abrir = eu.link_pasta ? `<a class="btn" href="${esc(eu.link_pasta)}" target="_blank" rel="noopener">Abrir minha pasta no OneDrive</a> <span class="suave">pasta ${esc(pastaMes(c))}</span>` : `<span class="suave">Link da sua pasta ainda não cadastrado — fale com o Murillo.</span>`;
+            const abrir = eu.link_pasta ? `<a class="btn" href="${esc(eu.link_pasta)}" target="_blank" rel="noopener">Abrir minha pasta no OneDrive</a> <span class="suave">${esc(pastaMes(eu.pasta || eu.nome, c))}</span>` : `<span class="suave">Link da sua pasta ainda não cadastrado — fale com o Murillo.</span>`;
             const acao = a
                 ? `<div class="comprovante">✔ Você assinou em <b>${dataHora(a.assinado_em)}</b>${a.arquivo_nome ? ` · ${esc(a.arquivo_nome)}` : ""}${a.arquivo_sha256 ? ` · código <code>${esc(a.arquivo_sha256.slice(0, 12))}</code>` : ""}</div>`
                 : pode ? `<label class="aceite"><input type="checkbox" data-aceite="${c}"> <span>Abri e conferi minha folha de ponto de <b>${rotMes(c)}</b> e <b>concordo</b> com os horários registrados.</span></label>
@@ -285,7 +287,7 @@
                 <label class="linha"><input type="checkbox" data-aceite-gestor> <span>Conferi as folhas de ponto de <b>${rotMes(mes)}</b> e assino como gestor.</span></label>
                 <div class="linha"><button class="btn prim" data-gestor-todas disabled>Assinar como gestor as ${prontas.length} pronta${prontas.length > 1 ? "s" : ""}</button>
                 <span class="suave">${prontas.map(l => esc(l.c.nome.split(" ")[0]) + (l.fer ? " (férias)" : "")).join(", ")}</span></div></div>` : ""}
-            ${comFolha.length && gestorOk === comFolha.length ? `<div class="okmsg" style="margin-bottom:10px">Todas as folhas de ${rotMes(mes)} estão assinadas por você. O robô monta o pacote para o RH na pasta do ano: <b>${esc(mes.split("-")[1])} - ${esc(MESES[+mes.split("-")[1] - 1].toUpperCase())} - COP - assinado.zip</b> (folhas, atestados, comprovantes e resumo).</div>` : ""}
+            ${comFolha.length && gestorOk === comFolha.length ? `<div class="okmsg" style="margin-bottom:10px">Todas as folhas de ${rotMes(mes)} estão assinadas por você. O robô monta o pacote para o RH em <code>_RH\\${esc(mes.split("-")[0])}</code>: <b>${esc(mes.split("-")[1])} - ${esc(MESES[+mes.split("-")[1] - 1].toUpperCase())} - COP - assinado.zip</b> (folhas, atestados, comprovantes e resumo).</div>` : ""}
             ${copiar ? `<div class="linha" style="margin-bottom:10px"><button class="btn" data-copiar="${esc(copiar)}">Copiar lista de quem ${venceu ? "está atrasado" : "falta"} (WhatsApp)</button></div>` : ""}
             <div class="tabwrap"><table><thead><tr><th>Colaborador</th><th>Folha</th><th>Atestados</th><th>Situação</th><th>Registro</th><th>Gestor</th><th></th></tr></thead><tbody>${tab || `<tr><td colspan="7" class="suave">Nenhum colaborador marcado. Marque abaixo quem do COP assina.</td></tr>`}</tbody></table></div>
           </div>
@@ -308,7 +310,7 @@
         }).join("");
         return `<div class="card"><p class="tit">Colaboradores do COP que assinam</p>
             <p class="suave" style="margin-top:-4px">Só quem está marcado vê a folha e consegue assinar. Os demais setores não aparecem.
-              Na escala = quem é na Escala do COP (as férias de lá dispensam a assinatura dele). Pasta = nome da pasta dele em <code>03 - ESPELHO DE PONTO\\${new Date().getFullYear()}</code>;
+              Na escala = quem é na Escala do COP (as férias de lá dispensam a assinatura dele). Pasta = nome da pasta dele em <code>03 - ESPELHO DE PONTO</code> (dentro dela ficam os anos);
               link = no OneDrive, botão direito na pasta dele › Compartilhar › só o e-mail Microsoft dele › Copiar link.</p>
             <div class="tabwrap"><table><thead><tr><th>Usuário do site</th><th>Na escala</th><th>Pasta</th><th>Link da pasta</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div></div>`;
     }

@@ -4,7 +4,7 @@
 -- Tela: folha-ponto.html + js/ui/folhaponto.js
 --
 -- Os PDFs (folha do mês e atestados) NÃO vêm para o banco: ficam no OneDrive do Murillo,
---   ...\01 - GESTÃO\03 - ESPELHO DE PONTO\<AAAA>\<Colaborador>\<MM - Mês>\  (folha + atestados)   [23/12: pasta do Murillo]
+--   ...\01 - GESTÃO\03 - ESPELHO DE PONTO\<Colaborador>\<AAAA>\MM - <Colaborador> COP.pdf  (+ atestados)   [23/12: pasta do Murillo, por colaborador e ano]
 -- No banco fica só o que é leve:
 --   folha_ponto_colaboradores  quem do COP assina (o admin marca pela tela) + link da pasta dele no OneDrive
 --   folha_ponto_arquivos       índice dos arquivos que o robô achou na pasta (nome, tipo, hash) — sem o arquivo
