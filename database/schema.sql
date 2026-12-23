@@ -1055,3 +1055,6 @@ select cron.schedule('prioridade-retorno', '* * * * *', $$
     where exists (select 1 from pedidos_prioridade where retorno_pendente and retorno_tentativas < 10)
        or exists (select 1 from pedidos_mensagens where envio_pendente and envio_tentativas < 10);
 $$);
+
+-- Pré-agendamento: barra de progresso (22/12/2026) — ver database/programacao_progresso.sql
+alter table public.programacao_propostas add column if not exists progresso jsonb;

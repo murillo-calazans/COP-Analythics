@@ -4,6 +4,10 @@
 // (status 'aprovada'). O bot lê o pedido em até ~20 s e o robô grava no IXC; no fim volta 'feita' + resultado.
 // Reparo pós-instalação: bloco próprio, NÃO ocupa vaga. Escrever: admin/editor (RLS). Sem realtime: confere o
 // status a cada 15 s enquanto a aba está aberta (só 2 colunas, para não gastar egress).
+// 22/12 (Murillo: "quando coloco para recalcular proposta, demora muito, tem como colocar uma barra de progresso?"):
+// barra em 3 etapas (pedido → fila do robô → robô calculando) para Recalcular e Gerar proposta agora. O robô grava a etapa
+// na coluna progresso (database/programacao_progresso.sql) sem mexer em atualizado_em; enquanto espera, confere a cada
+// 10 s só status/atualizado_em/progresso e a barra anda sozinha entre as conferências. Sem a coluna: barra pelo tempo.
 (function () {
     "use strict";
 
@@ -17,7 +21,44 @@
         recalculando: ["Robô recalculando a proposta…", "vai"], erro: ["Erro – ver com o COP", "erro"],
         gerar: ["Pedido enviado – aguardando o robô", "vai"], gerando: ["Robô montando a proposta…", "vai"]
     };
-    const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), editando: new Set(), aviso: null, timer: null, carregando: false };
+    const estado = { linhas: [], dia: null, reg: null, aba: 0, escolhas: null, caps: {}, abertos: new Set(), editando: new Set(), aviso: null, timer: null, carregando: false, semProg: false, relogio: null };
+    // 22/12: barra de progresso do Recalcular / Gerar proposta agora
+    const ESPERA = ["recalcular", "recalculando", "gerar", "gerando"];
+    const emEspera = r => !!r && ESPERA.includes(r.status);
+    const PASSOS = [5, 25, 45, 70, 82, 90, 97, 100];   // etapas que o robô grava (proposta.js)
+    const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+    function calcProg(r) {
+        const agora = Date.now(), t0 = r.pedido_em ? new Date(r.pedido_em).getTime() : agora;
+        const p = r.progresso && r.progresso.em && new Date(r.progresso.em).getTime() >= t0 - 20000 ? r.progresso : null;
+        const anda = (base, teto, desde, tipico) => base + (teto - base) * (1 - Math.exp(-Math.max(0, agora - desde) / (tipico * 1000)));
+        if (p) {   // etapa 3: o robô está calculando (etapa real gravada por ele)
+            const prox = PASSOS.find(x => x > p.pct) || 100;
+            const robo = anda(p.pct, prox - 1, new Date(p.em).getTime(), 8);
+            return { etapa: 3, pct: 50 + robo / 2, txt: p.txt || "Robô calculando", decorrido: agora - t0 };
+        }
+        if (r.status === "recalcular" || r.status === "gerar")   // etapa 1: o bot confere os pedidos a cada 40 s
+            return { etapa: 1, pct: anda(2, 12, t0, 30), txt: "Pedido enviado – esperando o robô pegar (ele confere a cada 40 s)", decorrido: agora - t0 };
+        const t1 = r.atualizado_em ? Math.max(t0, new Date(r.atualizado_em).getTime()) : t0;   // etapa 2: na fila do robô
+        return { etapa: 2, pct: anda(12, 48, t1, 90), txt: "Na fila do robô – ele termina a coleta do IXC que está fazendo e já começa", decorrido: agora - t0 };
+    }
+    function htmlProgresso(r) {
+        if (!emEspera(r)) return "";
+        const g = calcProg(r), nomes = ["Pedido enviado", "Na fila do robô", "Calculando", "Pronto"];
+        const demora = g.decorrido > 10 * 60000 ? `<div class="pa-prog-al">⚠️ Está demorando mais que o normal – o robô pode estar ocupado ou o IXC lento. A barra continua sozinha; se passar de 20 min, avise o COP.</div>` : "";
+        return `<div class="pa-prog" id="paProg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(g.pct)}" aria-label="Progresso do recálculo">
+            <div class="pa-prog-top"><b>${r.status.startsWith("rec") ? "Recalculando a proposta" : "Montando a proposta"}</b><span class="pa-prog-pct">${Math.round(g.pct)}%</span></div>
+            <div class="pa-prog-trilho"><i style="width:${g.pct.toFixed(1)}%"></i></div>
+            <div class="pa-prog-txt">${esc(g.txt)}</div>
+            <div class="pa-prog-passos">${nomes.map((n, k) => `<span class="${k + 1 < g.etapa ? "feito" : k + 1 === g.etapa ? "agora" : ""}">${k + 1 < g.etapa ? "✓ " : ""}${n}</span>`).join("")}
+                <span class="pa-prog-tempo">${mmss(g.decorrido)} · costuma levar 1 a 5 min</span></div>${demora}</div>`;
+    }
+    // só a barra (sem redesenhar a tela) – 1x/s enquanto espera
+    function tiqueBarra() {
+        const el = $("paProg");
+        if (!el || !emEspera(estado.reg)) { clearInterval(estado.relogio); estado.relogio = null; return; }
+        el.outerHTML = htmlProgresso(estado.reg);
+    }
+    function ligarRelogio() { if (emEspera(estado.reg) && !estado.relogio) estado.relogio = setInterval(tiqueBarra, 1000); }
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const hh = h => String(Math.floor(h)).padStart(2, "0") + "h" + (h % 1 ? "30" : "");
@@ -41,8 +82,8 @@
         const { error } = await supabaseClient.rpc("pedir_proposta", { p_dia: alvo });
         if (error) { estado.aviso = { texto: "Não consegui pedir a proposta: " + (error.message || error), erro: true }; return desenhar(); }
         estado.dia = alvo;
-        estado.aviso = { texto: `Pedido enviado. O robô monta a proposta de ${rotuloDia(alvo)} em alguns minutos — ela aparece aqui sozinha.` };
-        await recarregar();
+        estado.aviso = null;   // 22/12: a barra de progresso explica o andamento
+        await recarregar(); vigiar();
     }
     // 21/12: "Retirar" numa já marcada = o robô reagenda para D+2 (mesma terceira, filial da área). Domingo pula, igual ao robô (comum.js diaAlvo).
     const diaD2 = iso => { const d = new Date(iso + "T12:00"); for (let k = 0; k < 2; k++) { d.setDate(d.getDate() + 1); if (d.getDay() === 0) d.setDate(d.getDate() + 1); } return d; };
@@ -138,6 +179,24 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
 #${SEC} .pa-grupo-cab{ display:flex; align-items:center; padding:8px 12px; border-bottom:1px solid var(--cor-borda); font-weight:700; font-size:13px; }
 #${SEC} .pa-grupo-cab .pa-btn{ margin-left:auto; padding:3px 10px; font-size:12px; }
 #${SEC} .pa-grupo pre{ margin:0; padding:10px 12px; white-space:pre-wrap; font:12.5px/1.5 inherit; font-family:inherit; max-height:320px; overflow:auto; }
+#${SEC} .pa-prog{ background:var(--cor-fundo-card); border:1px solid #fde68a; border-radius:12px; padding:12px 16px; margin-bottom:14px; }
+#${SEC} .pa-prog-top{ display:flex; align-items:baseline; gap:10px; margin-bottom:8px; font-size:14px; }
+#${SEC} .pa-prog-pct{ margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; color:#b45309; }
+#${SEC} .pa-prog-trilho{ height:10px; background:var(--cor-fundo-elevado); border:1px solid var(--cor-borda); border-radius:99px; overflow:hidden; }
+#${SEC} .pa-prog-trilho i{ display:block; height:100%; border-radius:99px; transition:width .9s linear;
+    background:linear-gradient(90deg,#f59e0b 0%,#fbbf24 50%,#f59e0b 100%); background-size:200% 100%; animation:paProgMove 1.6s linear infinite; }
+@keyframes paProgMove{ from{ background-position:200% 0; } to{ background-position:0 0; } }
+#${SEC} .pa-prog-txt{ margin-top:8px; font-size:13px; font-weight:600; }
+#${SEC} .pa-prog-passos{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px; font-size:12px; }
+#${SEC} .pa-prog-passos span{ padding:2px 9px; border-radius:99px; border:1px solid var(--cor-borda); color:var(--cor-texto-suave); }
+#${SEC} .pa-prog-passos span.feito{ color:#16a34a; border-color:rgba(22,163,74,.35); }
+#${SEC} .pa-prog-passos span.agora{ color:#b45309; border-color:#f59e0b; background:#fffbeb; font-weight:700; }
+#${SEC} .pa-prog-passos .pa-prog-tempo{ border:0; margin-left:auto; padding:0; font-variant-numeric:tabular-nums; }
+#${SEC} .pa-prog-al{ margin-top:8px; font-size:12.5px; color:#b45309; }
+html[data-tema="dark"] #${SEC} .pa-prog{ border-color:rgba(245,158,11,.35); }
+html[data-tema="dark"] #${SEC} .pa-prog-passos span.agora{ background:rgba(245,158,11,.12); color:#fbbf24; }
+html[data-tema="dark"] #${SEC} .pa-prog-pct, html[data-tema="dark"] #${SEC} .pa-prog-al{ color:#fbbf24; }
+@media (prefers-reduced-motion:reduce){ #${SEC} .pa-prog-trilho i{ animation:none; transition:none; } }
 @media (max-width:820px){
   #${SEC} .pa-linha{ grid-template-columns:62px 1fr auto; row-gap:4px; }
   #${SEC} .pa-linha .pa-bairro{ grid-column:2/4; } #${SEC} .pa-linha .pa-cli, #${SEC} .pa-linha .pa-chips{ grid-column:1/-1; }
@@ -247,17 +306,19 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
             alvo.innerHTML = h + `<div class="pa-topo">${seletor}<b>Programação de ${rotuloDia(r.dia)}</b>
                 <span class="pa-status ${stCls}" style="margin-left:auto">${esc(stTxt)}</span>
                 <button class="pa-btn" data-acao="atualizar" title="Recarregar">↻</button></div>
-                <div class="pa-aviso">⏳ O robô está montando a proposta${r.pedido_por ? ` (pedido por ${esc(r.pedido_por)}${r.pedido_em ? " às " + hm(r.pedido_em) : ""})` : ""}. Leva alguns minutos — ela aparece aqui sozinha.</div>
+                ${htmlProgresso(r) || `<div class="pa-aviso">⏳ O robô está montando a proposta. Leva alguns minutos — ela aparece aqui sozinha.</div>`}
+                ${r.pedido_por ? `<div class="pa-sub" style="margin-bottom:10px">Pedido por ${esc(r.pedido_por)}${r.pedido_em ? " às " + hm(r.pedido_em) : ""} – a proposta aparece aqui sozinha.</div>` : ""}
                 ${gerar && r.pedido_em && Date.now() - new Date(r.pedido_em) > 20 * 60000 ? `<div class="pa-topo"><span class="pa-sub">Demorou demais?</span>${gerar}</div>` : ""}`;
-            return;
+            ligarRelogio(); return;
         }
         h += `<div class="pa-topo">${seletor}<b>Programação de ${DIAS[new Date(P.alvoISO + "T12:00").getDay()]} ${esc(P.alvoBR)}</b>
             <span class="pa-sub">proposta das ${hm(P.criadaEm)}${r.pedido_por ? ` · último pedido: ${esc(r.pedido_por)} ${r.pedido_em ? hm(r.pedido_em) : ""}` : ""}</span>
             <span class="pa-status ${stCls}" style="margin-left:auto">${esc(stTxt)}</span>
             ${gerar}
             <button class="pa-btn" data-acao="atualizar" title="Recarregar">↻</button></div>`;
+        h += htmlProgresso(r);
         if (estado.dia <= hojeISO() && !estado.linhas.some(l => l.dia > hojeISO()))
-            h += `<div class="pa-aviso">📅 Esta é a programação de <b>hoje</b> (já gravada). A do próximo dia útil ainda não saiu: o robô monta às <b>16h30</b> (seg–sex)${gerar ? " — ou clique em <b>⚡ Gerar proposta agora</b>" : ""}.</div>`;
+            h += `<div class="pa-aviso">📅 Esta é a programação de <b>hoje</b>${r.status === "feita" ? " (já gravada)" : " – não dá mais para começar o agendamento dela"}. A do próximo dia útil ainda não saiu: o robô monta às <b>16h30</b> (seg–sex)${gerar ? " — ou clique em <b>⚡ Gerar proposta agora</b>" : ""}.</div>`;
         if (!podeEditar()) h += `<div class="pa-aviso">Só leitura – quem é admin/editor revisa e começa o agendamento.</div>`;
         // resultado (mensagens dos grupos e contato)
         if (r.status === "feita" && r.resultado) {
@@ -322,15 +383,18 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         m += estado.escolhas.adicionadas.length;
         const mudouCap = P.terceiras.some(t => t.areas.some(a => (estado.caps[chaveCap(t, a)] ?? a.capacidade) !== a.capacidade));
         h += `<div class="pa-rodape"><span><b style="font-size:16px">${m}</b> para agendar · <b>${ret}</b> retirada(s)${d2 ? ` · <b>${d2}</b> já marcada(s) p/ reagendar em ${rotuloD2(estado.reg.dia)}` : ""}</span>
-            ${!editavel() ? "" : estado.confirmar === "comecar"
+            ${!editavel() ? "" : estado.dia <= hojeISO()
+                ? `<span class="pa-sub" style="color:#b91c1c">⛔ Este dia já começou – o IXC recusa agendar em horário que já passou. Use <b>⚡ Gerar proposta agora</b> para o próximo dia útil.</span>`
+                : estado.confirmar === "comecar"
                 ? `<span class="pa-sub"><b>Confirma?</b> O robô encaminha para a terceira e agenda no IXC as ${m} OS marcadas como Manter${d2 ? ` e reagenda ${d2} já marcada(s) para ${rotuloD2(estado.reg.dia)}` : ""}.</span>
                    <button class="pa-btn prim" data-acao="comecar-ok">✓ Sim, começar agendamento</button><button class="pa-btn" data-acao="nao">Voltar</button>`
                 : estado.confirmar === "recalcular"
-                ? `<span class="pa-sub"><b>Confirma?</b> As escolhas desta tela (retiradas, horas, OS adicionadas) se perdem. Leva 1–3 minutos.</span>
+                ? `<span class="pa-sub"><b>Confirma?</b> As escolhas desta tela (retiradas, horas, OS adicionadas) se perdem. Costuma levar de 1 a 5 minutos – uma barra mostra o andamento.</span>
                    <button class="pa-btn prim" data-acao="recalcular-ok">✓ Sim, recalcular</button><button class="pa-btn" data-acao="nao">Voltar</button>`
                 : `<button class="pa-btn" data-acao="recalcular" ${mudouCap ? "" : "disabled"} title="Refaz a proposta com as vagas novas (as escolhas desta tela se perdem)">↻ Recalcular com as vagas novas</button>
             <button class="pa-btn prim" data-acao="comecar" ${m || d2 ? "" : "disabled"}>▶ Começar agendamento</button>`}</div>`;
         alvo.innerHTML = h;
+        ligarRelogio();
     }
 
     // ---------- ações
@@ -339,7 +403,9 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         const agora = new Date().toISOString();
         const { error } = await supabaseClient.from(TABELA).update({ ...campos, pedido_por: u?.user?.email ?? null, pedido_em: agora, atualizado_em: agora }).eq("dia", estado.dia);
         if (error) { estado.aviso = { texto: "Não consegui enviar: " + (error.message || error), erro: true }; desenhar(); return; }
-        estado.aviso = { texto: msgOk };
+        estado.aviso = msgOk ? { texto: msgOk } : null;
+        // 22/12: recalcular – a proposta é a mesma até o robô devolver; só troca o status aqui (sem baixar a proposta de novo)
+        if (campos.status === "recalcular") { Object.assign(estado.reg, campos, { pedido_por: u?.user?.email ?? null, pedido_em: agora, atualizado_em: agora, progresso: null }); desenhar(); vigiar(); return; }
         await recarregar();
     }
     function escolhasParaEnviar() {
@@ -354,6 +420,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         return { itens, adicionadas: estado.escolhas.adicionadas };
     }
     async function comecar() {
+        if (estado.dia <= hojeISO()) { estado.confirmar = null; estado.aviso = { texto: "Este dia já começou – não dá para agendar no IXC.", erro: true }; desenhar(); return; }
         let m = 0; const porT = estado.reg.proposta.terceiras.map(t => {
             const n = t.areas.reduce((s, a) => s + a.itens.filter(i => !i.ja && !i.feito && estado.escolhas.itens[i.id]?.manter !== false).length, 0) + estado.escolhas.adicionadas.filter(x => x.terceira === t.nome).length;
             m += n; return `${t.nome}: ${n} OS`; });
@@ -362,7 +429,7 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
     }
     async function recalcular() {
         estado.confirmar = null;
-        await gravarPedido({ status: "recalcular", capacidades: estado.caps, escolhas: null }, "Recalculando… a proposta nova aparece aqui em alguns minutos.");
+        await gravarPedido({ status: "recalcular", capacidades: estado.caps, escolhas: null }, null);
     }
     function adicionar() {
         const id = ($("paAddId")?.value || "").trim();
@@ -379,21 +446,44 @@ html[data-tema="dark"] #${SEC} .pa-aviso.erro{ background:#4a2020; color:#fca5a5
         desenhar();
     }
     // confere só status/atualizado_em a cada 15 s enquanto a aba está visível; muda → recarrega o dia
+    // 22/12: esperando o robô (Recalcular/Gerar) confere a cada 10 s e lê também a coluna progresso; troca de etapa
+    // (recalcular → recalculando, progresso) só redesenha – a proposta inteira só é baixada de novo quando o robô devolve.
+    async function lerEstadoDia() {
+        const cols = estado.semProg ? "status, atualizado_em" : "status, atualizado_em, progresso";
+        const { data, error } = await supabaseClient.from(TABELA).select(cols).eq("dia", estado.dia).maybeSingle();
+        if (error && !estado.semProg && /progresso/i.test(error.message || "")) { estado.semProg = true; return lerEstadoDia(); }   // coluna ainda não criada
+        return data;
+    }
+    async function conferir() {
+        const sec = $(SEC);
+        if (!sec || sec.offsetParent === null || document.hidden || !estado.dia) return;
+        if (estado.dia <= hojeISO()) {   // olhando a de hoje: troca sozinha quando a do próximo dia útil sair (16h30)
+            const { data: nova } = await supabaseClient.from(TABELA).select("dia").gt("dia", hojeISO()).limit(1);
+            if (nova?.length) { await recarregar(); return; }
+        }
+        const data = await lerEstadoDia();
+        if (!data || !estado.reg) return;
+        const mudou = data.atualizado_em !== estado.reg.atualizado_em || data.status !== estado.reg.status;
+        if (mudou && emEspera(estado.reg) && ESPERA.includes(data.status)) {   // só trocou de etapa
+            Object.assign(estado.reg, data); return desenhar();
+        }
+        if (mudou) {
+            const antes = estado.reg.status, t0 = estado.reg.pedido_em; await recarregar();
+            if (antes !== "feita" && estado.reg?.status === "feita") estado.aviso = null, desenhar();
+            if (ESPERA.includes(antes) && estado.reg?.status === "revisao") {
+                estado.aviso = { texto: `✅ Proposta ${antes.startsWith("rec") ? "recalculada" : "montada"}${t0 ? ` em ${mmss(Date.now() - new Date(t0))} min` : ""} – confira abaixo.` }; desenhar();
+            }
+            return;
+        }
+        if (!estado.semProg && JSON.stringify(data.progresso || null) !== JSON.stringify(estado.reg.progresso || null)) { estado.reg.progresso = data.progresso; tiqueBarra(); }
+    }
     function vigiar() {
-        clearInterval(estado.timer);
-        estado.timer = setInterval(async () => {
-            const sec = $(SEC);
-            if (!sec || sec.offsetParent === null || document.hidden || !estado.dia) return;
-            if (estado.dia <= hojeISO()) {   // olhando a de hoje: troca sozinha quando a do próximo dia útil sair (16h30)
-                const { data: nova } = await supabaseClient.from(TABELA).select("dia").gt("dia", hojeISO()).limit(1);
-                if (nova?.length) { await recarregar(); return; }
-            }
-            const { data } =await supabaseClient.from(TABELA).select("status, atualizado_em").eq("dia", estado.dia).maybeSingle();
-            if (data && estado.reg && (data.atualizado_em !== estado.reg.atualizado_em || data.status !== estado.reg.status)) {
-                const antes = estado.reg.status; await recarregar();
-                if (antes !== "feita" && estado.reg?.status === "feita") estado.aviso = null, desenhar();
-            }
-        }, 15000);
+        clearTimeout(estado.timer);
+        const passo = async () => {
+            try { await conferir(); } catch {}
+            estado.timer = setTimeout(passo, emEspera(estado.reg) ? 10000 : 15000);
+        };
+        estado.timer = setTimeout(passo, emEspera(estado.reg) ? 10000 : 15000);
     }
 
     function eventos(alvo) {
