@@ -51,6 +51,19 @@
         return dentro(diaDe(t.criado_em)) || dentro(diaDe(t.concluido_em || t.atualizado_em));
     }
     const rotuloPeriodo = () => T.periodo === "dia" && T.dia ? dataBR(T.dia) : ((PERIODOS.find(x => x[0] === T.periodo) || [])[1] || "Hoje").toLowerCase();
+    // 28/12: Solicitações IXC (auditoria / conferência / transferência) — js/ui/solicitacoesixc.js, carregado aqui
+    // (sem mexer no index.html). Sem o SQL rodado, o botão e a aba não aparecem.
+    const SX = () => window.SolicitacoesIxc || null;
+    if (!window.SolicitacoesIxc && !document.querySelector('script[data-sx]')) {
+        const sc = document.createElement("script");
+        sc.src = "js/ui/solicitacoesixc.js?v=1"; sc.dataset.sx = "1";
+        sc.onload = () => { if (document.getElementById("secao-tarefas")?.classList.contains("ativa") && APP?.usuario) carregar().then(render); };
+        document.head.appendChild(sc);
+    }
+    const sxDisp = () => !!(SX() && SX().disponivel());
+    const ehIxc = t => t.origem === "ixc";
+    // 28/12 (Murillo: "liberar somente a visualização das finalizadas"): colaborador do COP vê as concluídas da equipe, só leitura
+    const ehCop = () => !!(SX() && SX().acesso().cop);
     const semTabela = e => /tarefas|PGRST20[25]|42P01|42883/.test(`${e?.code || ""} ${e?.message || ""}`) && /exist|find|schema cache|not found/i.test(e?.message || "");
 
     function estilo() {
@@ -165,6 +178,10 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
                 const g = await supabaseClient.rpc("tarefas_eh_gestor");
                 T.gestor = g.error ? ehAdminT() : !!g.data;
                 T.gestorDe = eu();
+            }
+            if (SX()) {
+                await SX().garantirAcesso(eu());
+                if (T.aba === "ixc" && $("secao-tarefas")?.classList.contains("ativa")) await SX().carregar();
             }
             let q = supabaseClient.from("tarefas").select("*").order("criado_em", { ascending: false }).limit(1000);
             const f = faixa();
@@ -308,17 +325,23 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         const alvo = $("tarefasConteudo");
         if (!alvo) return;
         estilo();
+        if (SX()) SX().estilo();
         if (!APP?.usuario) { alvo.innerHTML = `<div class="tf-card tf-vazio">Entre no site para ver suas tarefas.</div>`; return; }
         if (T.lista === null) { alvo.innerHTML = `<div class="tf-card tf-vazio">Carregando as tarefas…</div>`; return; }
-        if (!gestor() && T.aba !== "agenda") T.aba = "minhas";
+        if (T.aba === "ixc" && !sxDisp()) T.aba = null;
+        if (!gestor() && T.aba !== "agenda" && T.aba !== "ixc") T.aba = "minhas";
         else if (T.aba === null) T.aba = "equipe";      // admin/editor abrem no acompanhamento da equipe
         // 03/12: aba Minha agenda (pessoal, só o próprio usuário vê) para todo mundo
         const nAg = window.MinhaAgenda ? window.MinhaAgenda.pendentes().length : 0;
+        // 28/12: aba Solicitações IXC — selo = solicitações em aberto que são do Murillo (tarefas origem ixc em aberto)
+        const nIxc = sxDisp() ? (T.lista || []).filter(t => ehIxc(t) && aberta(t) && t.responsavel_id === eu()).length : 0;
+        const btnSol = sxDisp() && SX().podeSolicitar() ? `<button type="button" class="tf-btn sol" data-tf-solicitar title="Pedir auditoria, conferência de equipamentos ou transferência de equipamento — vai para o Murillo">📋 Solicitar auditoria / conferência</button>` : "";
         const abas = `<div class="tf-abas">
               <button type="button" class="${T.aba === "minhas" ? "on" : ""}" data-tf-aba="minhas">Minhas tarefas</button>
               <button type="button" class="${T.aba === "agenda" ? "on" : ""}" data-tf-aba="agenda" title="Suas pendências pessoais — só você vê">Minha agenda${nAg ? ` <b>${nAg}</b>` : ""}</button>
               ${gestor() ? `<button type="button" class="${T.aba === "equipe" ? "on" : ""}" data-tf-aba="equipe">Designar e acompanhar</button>
-              <button type="button" class="${T.aba === "auditoria" ? "on" : ""}" data-tf-aba="auditoria">Auditoria</button>` : ""}
+              <button type="button" class="${T.aba === "auditoria" ? "on" : ""}" data-tf-aba="auditoria" title="Tempo de resposta aos pedidos do comercial">Auditoria comercial</button>` : ""}
+              ${sxDisp() ? `<button type="button" class="${T.aba === "ixc" ? "on" : ""}" data-tf-aba="ixc" title="Auditoria, conferência de equipamentos e transferência de equipamento">Solicitações IXC${nIxc ? ` <b>${nIxc}</b>` : ""}</button>` : ""}
             </div>`;
         if (T.aba === "agenda") {
             alvo.innerHTML = `<div class="tf-topo">${abas}</div><div id="tfAgendaAlvo"></div>`;
@@ -334,12 +357,22 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
               <select data-tf-periodo aria-label="Data" title="Criadas ou fechadas no período (as em aberto aparecem quando o período chega até hoje)">${PERIODOS.map(([v, r]) => `<option value="${v}" ${T.periodo === v ? "selected" : ""}>📅 ${r}</option>`).join("")}</select>
               ${T.periodo === "dia" ? `<input type="date" data-tf-dia value="${esc(T.dia || hojeIso())}" max="${hojeIso()}" aria-label="Dia" style="flex:none;min-width:0">` : ""}
               ${gestor() ? `<button type="button" class="tf-btn prim" data-tf-nova>+ Nova tarefa</button>` : ""}
+              ${btnSol}
               <button type="button" class="tf-btn" data-tf-recarregar title="Buscar de novo">↻</button>
             </div>
           </div>
           ${T.form && gestor() ? htmlForm() : ""}
-          ${T.aba === "equipe" && gestor() ? htmlEquipe() : T.aba === "auditoria" && gestor() ? htmlAuditoria() : htmlMinhas()}`;
+          ${T.aba === "ixc" && sxDisp() ? `<div data-sx-alvo>${SX().html()}</div>` : T.aba === "equipe" && gestor() ? htmlEquipe() : T.aba === "auditoria" && gestor() ? htmlAuditoria() : htmlMinhas()}`;
         ligar(alvo);
+        if (T.aba === "ixc" && sxDisp()) {
+            const sxAlvo = alvo.querySelector("[data-sx-alvo]");
+            // a aba das solicitações se redesenha sozinha; depois de fechar/confirmar, recarrega as tarefas (selo/contagens)
+            const redesenhar = async recarregarTarefas => {
+                if (recarregarTarefas) { await carregar(); render(); return; }
+                sxAlvo.innerHTML = SX().html(); SX().ligar(sxAlvo, redesenhar);
+            };
+            SX().ligar(sxAlvo, redesenhar);
+        }
         alvo.querySelectorAll("[data-tf-chat-msgs]").forEach(el => { el.scrollTop = el.scrollHeight; });
         if (T.chatFoco) {
             const i = alvo.querySelector(`[data-tf-chat-in="${T.chatFoco}"]`);
@@ -351,8 +384,9 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
     function htmlItem(t, comResp) {
         const [stTxt, stCls] = ST[t.status] || [t.status, ""];
         const minha = t.responsavel_id === eu();
-        const podeMexer = minha || gestor() || semDono(t);
-        let acoes = "";
+        // 28/12: finalizada é só leitura para quem não designa; solicitação IXC só muda pela aba Solicitações IXC
+        const podeMexer = !ehIxc(t) && ((minha && aberta(t)) || gestor() || semDono(t));
+        let acoes = ehIxc(t) ? `<button type="button" class="tf-btn peq" data-tf-abrir-ixc="${t.id}">🔎 Abrir em Solicitações IXC</button>` : "";
         if (podeMexer && t.status !== "cancelada") {
             if (t.status === "pendente") acoes += semDono(t)
                 ? `<button type="button" class="tf-btn peq and" data-tf-st="andamento" data-tf-id="${t.id}" title="Você vira o responsável">▶ Assumir (em andamento)</button>`
@@ -365,7 +399,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             if (t.status === "concluida" && !ehCom(t)) acoes += `<button type="button" class="tf-btn peq" data-tf-st="andamento" data-tf-id="${t.id}">Reabrir</button>`;
         }
         // quem designa pode passar a tarefa em aberto para alguém
-        if (gestor() && aberta(t) && T.pessoas) acoes += htmlDesignar(t);
+        if (gestor() && aberta(t) && T.pessoas && !ehIxc(t)) acoes += htmlDesignar(t);
         // 30/11: observação de até 500 caracteres (a qualquer momento, ou ao concluir)
         const obsModo = T.retornoAberto === t.id ? T.retornoModo : null;
         const caixa = obsModo === "comercial" ? htmlResposta(t) : obsModo ? `<div class="tf-ret-box">
@@ -450,7 +484,10 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         const and = minhas.filter(t => t.status === "andamento").sort(ordem);
         const ok = minhas.filter(t => t.status === "concluida").sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em))).slice(0, 20);
         const verFechadas = gestor();
-        const col = (tit, arr, vazio) => `<div class="tf-col"><h3>${tit} <span class="n">${arr.length}</span></h3>${arr.map(t => htmlItem(t, false)).join("") || `<div class="tf-card tf-vazio">${vazio}</div>`}</div>`;
+        const col = (tit, arr, vazio, comResp) => `<div class="tf-col"><h3>${tit} <span class="n">${arr.length}</span></h3>${arr.map(t => htmlItem(t, !!comResp)).join("") || `<div class="tf-card tf-vazio">${vazio}</div>`}</div>`;
+        // 28/12: colaborador do COP (não gestor) vê as concluídas da equipe no período, só leitura
+        const okEquipe = !verFechadas && ehCop()
+            ? (T.lista || []).filter(t => t.status === "concluida" && noPeriodo(t)).sort((a, b) => String(b.concluido_em).localeCompare(String(a.concluido_em))).slice(0, 50) : null;
         const pool = (T.lista || []).filter(doPool).sort(ordem);
         const cidadesPool = [...new Set(pool.map(t => t.cidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
         const poolVis = pool.filter(t => !T.poolCidade || t.cidade === T.poolCidade);
@@ -463,7 +500,8 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         return `${htmlPool}<div class="tf-colunas">
             ${col("A fazer", pend, "Nenhuma tarefa pendente 🎉")}
             ${col("Em andamento", and, "Nada em andamento.")}
-            ${verFechadas ? col(`Concluídas · ${rotuloPeriodo()}`, ok, "Nenhuma concluída no período.") : ""}
+            ${verFechadas ? col(`Concluídas · ${rotuloPeriodo()}`, ok, "Nenhuma concluída no período.")
+              : okEquipe ? col(`Concluídas da equipe · ${rotuloPeriodo()} <span class="tf-suave" style="font-weight:400">(só leitura)</span>`, okEquipe, "Nenhuma concluída no período.", true) : ""}
           </div>`;
     }
 
@@ -561,12 +599,12 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
               <thead><tr><th>Tarefa</th><th>Para</th><th>Situação</th><th>Prazo</th><th>Criada</th><th>Observação</th><th></th></tr></thead>
               <tbody>${lista.map(t => `<tr>
                   <td><b class="tf-exp-t" data-tf-exp="${t.id}" title="${T.exp.has(t.id) ? "Recolher" : "Ver detalhes"}">${T.exp.has(t.id) ? "▾" : "▸"} ${esc(t.titulo)}</b>${t.prioridade === "alta" ? ` <span class="tf-pill alta">alta</span>` : ""}${t.descricao && T.exp.has(t.id) ? `<div class="tf-desc">${esc(t.descricao)}</div>` : ""}</td>
-                  <td>${semDono(t) ? `<span class="tf-pill livre">Sem responsável</span>` : esc(t.responsavel_nome || "—")}${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}${aberta(t) && T.pessoas ? `<div>${htmlDesignar(t)}</div>` : ""}</td>
+                  <td>${semDono(t) ? `<span class="tf-pill livre">Sem responsável</span>` : esc(t.responsavel_nome || "—")}${t.cidade ? `<div class="tf-suave">📍 ${esc(t.cidade)}</div>` : ""}${aberta(t) && T.pessoas && !ehIxc(t) ? `<div>${htmlDesignar(t)}</div>` : ""}</td>
                   <td><span class="tf-pill ${(ST[t.status] || [])[1] || ""}">${(ST[t.status] || [t.status])[0]}</span>${t.concluido_em ? `<div class="tf-suave">${quando(t.concluido_em)}</div>` : t.iniciado_em ? `<div class="tf-suave">desde ${quando(t.iniciado_em)}</div>` : ""}</td>
                   <td>${t.prazo ? `<span style="${atrasada(t) ? "color:#dc2626;font-weight:700" : ""}">${dataBR(t.prazo)}</span>` : "—"}</td>
                   <td class="tf-suave">${quando(t.criado_em)}<div>${esc(t.criado_por_nome || "")}</div></td>
                   <td class="tf-suave">${esc(t.retorno || "")}</td>
-                  <td style="white-space:nowrap">${T.confirmar && T.confirmar.id === t.id
+                  <td style="white-space:nowrap">${ehIxc(t) ? `<button type="button" class="tf-btn peq" data-tf-abrir-ixc="${t.id}" title="Solicitação IXC: fecha pela aba Solicitações IXC">🔎 Abrir</button>` : T.confirmar && T.confirmar.id === t.id
                       ? `<button type="button" class="tf-btn peq perigo" data-tf-sim="${t.id}">${T.confirmar.acao === "excluir" ? "Confirmar exclusão" : "Confirmar cancelamento"}</button> <button type="button" class="tf-btn peq" data-tf-nao>Voltar</button>`
                       : `${t.status !== "cancelada" && t.status !== "concluida" ? `<button type="button" class="tf-btn peq" data-tf-cancelar="${t.id}" title="Cancelar a tarefa (some da lista da pessoa)">Cancelar</button> ` : ""}<button type="button" class="tf-btn peq perigo" data-tf-excluir="${t.id}" title="Excluir de vez">Excluir</button>`}</td>
                 </tr>`).join("") || `<tr><td colspan="7" class="tf-vazio">Nenhuma tarefa neste filtro.</td></tr>`}</tbody>
@@ -600,7 +638,20 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
 
     function ligar(alvo) {
         const on = (sel, ev, fn) => alvo.querySelectorAll(sel).forEach(el => el.addEventListener(ev, fn));
-        on("[data-tf-aba]", "click", e => { T.aba = e.currentTarget.dataset.tfAba; render(); });
+        on("[data-tf-aba]", "click", async e => {
+            T.aba = e.currentTarget.dataset.tfAba; render();
+            if (T.aba === "ixc" && SX()) { await SX().carregar(); render(); }
+        });
+        on("[data-tf-solicitar]", "click", async () => {
+            const ja = T.aba === "ixc";
+            T.aba = "ixc"; T.form = false; SX().abrirForm(); render();
+            alvo.querySelector('[data-sx-form] [name="cliente_nome"]')?.focus();
+            if (!ja) { await SX().carregar(); render(); }
+        });
+        on("[data-tf-abrir-ixc]", "click", async e => {
+            e.stopPropagation(); T.aba = "ixc"; render();
+            if (SX()) { await SX().carregar(); render(); }
+        });
         on("[data-tf-recarregar]", "click", async () => { T.pessoas = null; await carregar(); render(); });
         on("[data-tf-nova]", "click", () => { T.form = !T.form; render(); if (T.form) alvo.querySelector('[name="titulo"]')?.focus(); });
         on("[data-tf-fechar]", "click", () => { T.form = false; render(); });
@@ -718,7 +769,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         T.timer = setInterval(async () => {
             if (!$("secao-tarefas")?.classList.contains("ativa")) { clearInterval(T.timer); clearInterval(T.chatTimer); return; }
             if (document.hidden) return;            // 16/12 (cota do Supabase): aba do navegador escondida não consulta
-            if (T.retornoAberto || T.form || T.aba === "agenda" || document.activeElement?.dataset?.tfChatIn) return;      // não atrapalha quem está digitando (a agenda se atualiza sozinha)
+            if (T.retornoAberto || T.form || T.aba === "agenda" || document.activeElement?.dataset?.tfChatIn || (T.aba === "ixc" && SX() && SX().formAberto())) return;      // não atrapalha quem está digitando (a agenda se atualiza sozinha)
             await carregar(); render();
         }, 300000);   // 5 min (economia de egress)
     }
@@ -732,7 +783,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
             if (!APP?.usuario?.id || typeof supabaseClient === "undefined") return;
             if (document.hidden) return;            // 16/12 (cota do Supabase): aba escondida não consulta; confere ao voltar
             seloConferidoEm = Date.now();
-            if ($("secao-tarefas")?.classList.contains("ativa")) { await carregar(); if (T.aba !== "agenda") render(); }
+            if ($("secao-tarefas")?.classList.contains("ativa")) { if (T.aba === "ixc" && SX() && SX().formAberto()) return; await carregar(); if (T.aba !== "agenda") render(); }
             else await carregarLeve();
         };
         const esperaLogin = setInterval(() => { if (APP?.usuario?.id) { clearInterval(esperaLogin); tick(); } }, 1500);
