@@ -1365,17 +1365,38 @@ html[data-tema="dark"] .op-obs{color:#fde68a}
 .op-mini .atras{color:var(--tl-vermelho);background:var(--tl-vermelho-bg)}
 .op-orig{display:inline-block;font-size:.68rem;padding:0 6px;border-radius:6px;border:1px dashed var(--cor-borda);color:var(--cor-texto-suave);vertical-align:middle;cursor:help}
 .op-semtec{border-style:dashed}
-.op-alerta.tem{border-color:color-mix(in srgb,var(--tl-vermelho) 45%,var(--cor-borda));background:color-mix(in srgb,var(--tl-vermelho) 4%,var(--cor-fundo-card))}
-.op-alerta-n{display:inline-block;min-width:1.6em;padding:0 8px;border-radius:999px;background:var(--tl-vermelho);color:#fff;text-align:center;font-size:.95rem}
-.op-alerta:not(.tem) .op-alerta-n{background:var(--tl-verde)}
-.op-regra{margin:0 2px 10px;font-size:.8rem}
-.op-nf-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px;max-height:360px;overflow:auto}
-.op-nf-tec{padding:8px 10px;border:1px solid var(--cor-borda);border-radius:12px;background:var(--cor-fundo-card)}
-.op-nf-n{display:inline-block;min-width:1.5em;padding:0 6px;border-radius:999px;background:var(--tl-vermelho-bg);color:var(--tl-vermelho);font-weight:700;text-align:center;font-size:.8rem}
-.op-nf-os{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
-.op-nf-chip{display:inline-block;max-width:100%;padding:2px 8px;border-radius:8px;font-size:.78rem;font-weight:600;text-decoration:none;background:var(--tl-cinza-bg);color:var(--tl-cinza);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.op-nf-chip small{font-weight:500}
-.op-nf-chip.atras{background:var(--tl-vermelho-bg);color:var(--tl-vermelho)} .op-nf-chip.interr,.op-nf-chip.reag{background:var(--tl-rosa-bg);color:var(--tl-rosa)}
+.op-nf-n{display:inline-block;min-width:1.5em;padding:0 6px;border-radius:999px;background:var(--tl-amarelo-bg);color:var(--tl-amarelo);font-weight:700;text-align:center;font-size:.8rem}
+/* 29/12 Variação A (Murillo): "Não feito hoje" vira faixa de uma linha, recolhida por padrão; cores suaves; regra no "?" */
+.op-nfa{--nf-atras:#d97706;--nf-interr:#be185d;--nf-reag:#7c3aed;padding:10px 14px;border-left:4px solid var(--nf-atras)}
+html[data-tema="dark"] .op-nfa{--nf-atras:#fbbf24;--nf-interr:#f472b6;--nf-reag:#a78bfa}
+.op-nfa.vazio{border-left-color:var(--tl-verde)}
+.op-nfa-linha{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.op-nfa-tit{font-weight:700;display:flex;align-items:center;gap:8px}
+.op-nfa-num{font-variant-numeric:tabular-nums;font-size:1.05rem;color:var(--nf-atras)} .op-nfa.vazio .op-nfa-num{color:var(--tl-verde)}
+.op-nfa-pilha{flex:1;min-width:120px;max-width:260px}
+.op-nfa-acoes{margin-left:auto;display:flex;gap:6px;align-items:center}
+.op-nf-ajuda{position:relative;display:inline-flex}
+.op-nf-ajuda>button{width:20px;height:20px;border-radius:50%;border:1px solid var(--cor-borda);background:var(--cor-fundo);color:var(--cor-texto-suave);font:600 .75rem system-ui;cursor:pointer;padding:0;line-height:1}
+.op-nf-ajuda .pop{display:none;position:absolute;z-index:20;top:26px;left:-10px;width:min(440px,80vw);padding:10px 12px;border:1px solid var(--cor-borda);border-radius:12px;background:var(--cor-fundo-card);box-shadow:0 8px 24px rgba(15,23,42,.14);font-size:.8rem;font-weight:400;color:var(--cor-texto);line-height:1.5}
+.op-nf-ajuda.aberta .pop,.op-nf-ajuda:hover .pop{display:block}
+.op-nf-dot{display:inline-block;width:8px;height:8px;border-radius:50%;vertical-align:middle;margin-right:5px}
+.op-nf-dot.atras{background:var(--nf-atras)} .op-nf-dot.interr{background:var(--nf-interr)} .op-nf-dot.reag{background:var(--nf-reag)} .op-nf-dot.prev{background:var(--tl-cinza)}
+.op-nf-cont{display:inline-flex;align-items:center;gap:2px;font:inherit;font-size:.84rem;color:var(--cor-texto-suave);white-space:nowrap;border:0;background:none;padding:3px 8px;border-radius:999px;cursor:pointer}
+.op-nf-cont b{color:var(--cor-texto);margin-right:3px} .op-nf-cont:hover{background:var(--cor-fundo)} .op-nf-cont.on{background:var(--cor-fundo);box-shadow:inset 0 0 0 1px var(--cor-borda)}
+.op-nf-pilha{display:flex;height:6px;border-radius:999px;overflow:hidden;background:var(--tl-cinza-bg)}
+.op-nf-pilha i{display:block;height:100%} .op-nf-pilha .atras{background:var(--nf-atras)} .op-nf-pilha .interr{background:var(--nf-interr)} .op-nf-pilha .reag{background:var(--nf-reag)} .op-nf-pilha .prev{background:var(--tl-cinza)}
+.op-nfa-corpo{margin-top:10px;border-top:1px solid var(--cor-borda);padding-top:8px}
+.op-nfa-busca{padding:5px 12px;border:1px solid var(--cor-borda);border-radius:999px;font:inherit;font-size:.84rem;background:var(--cor-fundo);color:var(--cor-texto);min-width:200px}
+.op-nfa-tab{width:100%;border-collapse:collapse;font-size:.86rem}
+.op-nfa-tab th{text-align:left;font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;color:var(--cor-texto-suave);font-weight:600;padding:4px 8px}
+.op-nfa-tab td{padding:6px 8px;border-top:1px solid var(--cor-borda);vertical-align:middle}
+.op-nfa-tab tr.tec{cursor:pointer} .op-nfa-tab tr.tec:hover td{background:var(--cor-fundo)}
+.op-nfa-tab .n{text-align:right;font-variant-numeric:tabular-nums;width:56px} .op-nfa-tab .seta{width:18px;color:var(--cor-texto-suave)} .op-nfa-tab .pil{width:28%}
+.op-nfa-tab tr.det td{background:var(--cor-fundo);padding:4px 8px 8px 34px}
+.op-nf-osl{width:100%;border-collapse:collapse;font-size:.82rem;margin:4px 0 2px}
+.op-nf-osl td{padding:4px 8px;border-top:1px solid var(--cor-borda);vertical-align:top}
+.op-nf-osl a{color:var(--cor-primaria);font-weight:600;text-decoration:none} .op-nf-osl a:hover{text-decoration:underline}
+@media (max-width:700px){.op-nfa-pilha{display:none}.op-nfa-tab .pil,.op-nfa-tab .gr{display:none}}
 .op-nf-mark{display:inline-block;font-size:.68rem;font-weight:700;padding:1px 6px;border-radius:6px;background:var(--tl-vermelho);color:#fff}
 .op-motivo{font-size:.76rem;color:var(--tl-rosa);max-width:240px;white-space:normal}
 .op-tot{font-size:.88rem} .op-tot .p b{color:var(--cor-primaria)} .op-tot .g b{color:var(--tl-roxo)}
@@ -1437,7 +1458,9 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
     // O que cada técnico fez hoje (pela timeline do IXC que o robô publica no R2): finalizadas no tempo / passaram,
     // em execução, deslocamento, não concluídas, previstas e atrasadas — separado por grupo do COP, com filtro
     // de cidade e a lista completa das OS do dia. Clicar numa OS abre o pop-up da OS (tlAbrirOs).
-    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", diag: "", det: "", timer: null };
+    const op = { cidade: "", grupo: "", assunto: "", tec: "", sit: "", busca: "", diag: "", det: "", timer: null,
+        // 29/12 "Não feito hoje" (Variação A): aberto/fechado fica salvo neste navegador
+        nfAberto: (() => { try { return localStorage.getItem("cop_op_nf_aberto") === "1"; } catch { return false; } })(), nfFiltro: "", nfBusca: "", nfTecs: new Set(), nfTodos: false };
     const SEM_DIAG = "__sem__";
     // 27/11: filtro de assunto — "g:<grupo de assunto>" (grupoDoAssunto) ou "a:<assunto>"
     const assuntoDoBloco = b => b.info.assunto || b.a || "";
@@ -1743,7 +1766,7 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
     const OJ_MOTIVOS = ["Dentro da meta", "Chuva / tempo", "Cliente ausente / sem acesso ao local", "Rota longa / muito deslocamento",
         "OS demorada / complexa", "Falta de material / equipamento", "Problema no veículo", "Apoio a outra equipe",
         "Dupla — produção no parceiro", "Chegou tarde / saiu cedo", "Treinamento / reunião / administrativo",
-        "Agenda fraca (poucas OS para ele)", "Técnico ruim / baixa produtividade", "Problema de saúde / passou mal", "Outro (descrever)"];
+        "Agenda fraca (poucas OS para ele)", "Técnico ruim / baixa produtividade", "Problema de saúde / passou mal", "Folga", "Outro (descrever)"];
     const ojChave = x => x.t ? chaveTec(x.t) : `nome:${semSufixo((x.nomes || [])[0] || x.nome)}`;
     // 21/12 (Murillo: "não dá para justificar duas vezes" — quebrou o carro 11h–13h e depois passou mal): várias justificativas
     // por técnico no dia, cada uma com motivo, início/fim (ou "até agora"), detalhe e observação — tabela obs_tecnico_justificativa
@@ -2034,7 +2057,7 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
                 ${gi >= 0 ? htmlAvisoCob(g) : ""}
                 <div class="op-barra">${barra}</div>
                 <div class="acp-tab-wrap"><table class="acp-tab op-tab">
-                  <thead><tr><th>Técnico</th><th>Como está agora</th><th>Começou</th><th>Finalizadas</th><th>Em campo</th><th>Não concl. / reag.</th><th>Faltam</th><th title="Não feitas hoje (regra no alerta acima)">Não feitas</th><th title="Produtividade produtiva · geral (detalhe em Produtividade do dia)">Produtiva · Geral</th></tr></thead>
+                  <thead><tr><th>Técnico</th><th>Como está agora</th><th>Começou</th><th>Finalizadas</th><th>Em campo</th><th>Não concl. / reag.</th><th>Faltam</th><th title="Não feitas hoje (regra no ? da faixa Não feito hoje)">Não feitas</th><th title="Produtividade produtiva · geral (detalhe em Produtividade do dia)">Produtiva · Geral</th></tr></thead>
                   <tbody>${linhas || `<tr><td colspan="9" class="acp-suave">Nenhum técnico neste recorte.</td></tr>`}</tbody>
                 </table></div>
               </div>`;
@@ -2047,16 +2070,46 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
         const nfConta = s => new Set(nfPor.flatMap(r => r.os.filter(b => s.includes(b.sit)).map(b => String(b.id)))).size;
         const nfTxt = b => b.sit === "atras" ? `atrasada${b.tipo === "reag" ? " (reagendada p/ hoje)" : ""}` : b.sit === "interr" ? `não concluída${b.motivo ? ": " + b.motivo : b.perf ? " · " + b.perf.replace(/^↺\s*não concluída · /, "") : ""}`
             : b.sit === "reag" ? `reagendada${b.motivo ? ": " + b.motivo : ""}` : OP_SIT[b.sit] ? OP_SIT[b.sit][0].toLowerCase() : b.sit;
-        const htmlAlerta = `<div class="acp-card op-alerta ${nfIds.size ? "tem" : ""}" id="opAlerta">
-            <div class="op-lista-topo">
-              <b>Não feito hoje <span class="op-alerta-n">${nfIds.size}</span> OS</b>
-              <span class="op-mini"><span class="atras"><b>${nfConta(["atras"])}</b> atrasadas (não iniciadas)</span><span class="interr"><b>${nfConta(["interr"])}</b> não concluídas</span><span class="interr"><b>${nfConta(["reag"])}</b> reagendadas sem visita</span>${fimDia ? `<span class="prev"><b>${nfConta(["prev", "exec", "desloc"])}</b> ficaram para trás</span>` : ""}</span>
-              ${nfIds.size ? `<button type="button" class="acp-btn" data-op-sit="naofeito">Ver na lista completa</button>` : ""}
+        // 29/12 (Murillo: "não quero que apareça assim no início" — escolheu a Variação A): faixa de uma linha, recolhida por
+        // padrão (lembra no navegador), contadores com pontinho de cor (clicar filtra), regra no "?", tabela por técnico ao abrir
+        // (8 com mais OS + "mostrar todos" + busca) e as OS do técnico em linhas ao clicar nele.
+        const NF_TIPOS = [["atras", "atrasadas"], ["interr", "não concluídas"], ["reag", "reagendadas sem visita"], ...(fimDia ? [["prev", "ficaram para trás"]] : [])];
+        const nfGrupoSit = s => s === "exec" || s === "desloc" ? "prev" : s;            // depois das 18h em campo/previstas = "ficaram para trás"
+        const nfPassa = b => !op.nfFiltro || nfGrupoSit(b.sit) === op.nfFiltro;
+        const nfPilha = arr => { const tot = arr.length || 1; return `<div class="op-nf-pilha" title="${esc(NF_TIPOS.map(([s, r]) => `${arr.filter(b => nfGrupoSit(b.sit) === s).length} ${r}`).join(" · "))}">${NF_TIPOS.map(([s]) => { const n = arr.filter(b => nfGrupoSit(b.sit) === s).length; return n ? `<i class="${s}" style="width:${n / tot * 100}%"></i>` : ""; }).join("")}</div>`; };
+        const nfRegra = `<b>Não feito hoje</b> = OS que estava na agenda de hoje e não foi finalizada. ${fimDia ? `Depois das ${OP_FIM_DIA}h conta <b>tudo</b> o que não foi finalizado (inclusive o que ainda está em campo ou previsto).` : `Até as ${OP_FIM_DIA}h contam só as que já passaram do ponto: <span class="op-nf-dot atras"></span><b>atrasada</b> (horário agendado passou e não começou), <span class="op-nf-dot interr"></span><b>não concluída</b> (visitou e saiu sem fechar) e <span class="op-nf-dot reag"></span><b>reagendada</b> (estava para hoje e foi para outro dia). Em campo e previstas para mais tarde ainda não contam; depois das ${OP_FIM_DIA}h tudo o que não foi finalizado entra.`} OS finalizada por qualquer técnico hoje sai da conta.`;
+        const nfLista = nfPor.map(r => ({ ...r, os: r.os.filter(nfPassa) })).filter(r => r.os.length)
+            .filter(r => !op.nfBusca || norm(`${r.x.nome} ${r.x.grupo} ${r.x.cidade || ""}`).includes(norm(op.nfBusca)))
+            .sort((a, b) => b.os.length - a.os.length || a.x.nome.localeCompare(b.x.nome, "pt-BR"));
+        const nfMax = Math.max(1, ...nfLista.map(r => r.os.length));
+        const nfVis = op.nfTodos || op.nfBusca ? nfLista : nfLista.slice(0, 8);
+        const nfOsLinhas = r => `<table class="op-nf-osl">${[...r.os].sort((a, b) => (a.ini || 0) - (b.ini || 0)).map(b => `<tr>
+              <td style="width:84px"><a href="#" data-op-os="${esc(b.id)}" title="Abrir a OS">${esc(b.id)}</a></td>
+              <td style="white-space:nowrap"><span class="op-nf-dot ${nfGrupoSit(b.sit)}"></span>${esc(nfTxt(b))}</td>
+              <td class="acp-suave" style="white-space:nowrap">${b.ini ? "agenda " + hora(b.ini) : ""}</td>
+              <td>${esc(b.info.cliente || "")} <span class="acp-suave">· ${esc(tlCurto(b.info.assunto || b.a || ""))}</span></td></tr>`).join("")}</table>`;
+        const nfCont = (s, r) => { const n = nfConta(s === "prev" ? ["prev", "exec", "desloc"] : [s]); if (!n && op.nfFiltro !== s) return ""; return `<button type="button" class="op-nf-cont ${op.nfFiltro === s ? "on" : ""}" data-op-nf-filtro="${s}" title="${op.nfFiltro === s ? "Tirar o filtro" : "Ver só: " + r}"><span class="op-nf-dot ${s}"></span><b>${n}</b>${r}</button>`; };
+        const htmlAlerta = `<div class="acp-card op-nfa ${nfIds.size ? "" : "vazio"}" id="opAlerta">
+            <div class="op-nfa-linha">
+              <span class="op-nfa-tit">Não feito hoje <span class="op-nfa-num">${nfIds.size} OS</span>
+                <span class="op-nf-ajuda"><button type="button" aria-label="Como é contado" data-op-nf-ajuda>?</button><span class="pop">${nfRegra}</span></span></span>
+              ${nfIds.size ? `<span>${NF_TIPOS.map(([s, r]) => nfCont(s, r)).join("")}</span>
+              <div class="op-nfa-pilha">${nfPilha(nfPor.flatMap(r => r.os))}</div>
+              <span class="op-nfa-acoes"><button type="button" class="acp-btn" data-op-sit="naofeito" title="Filtra a lista completa lá embaixo">Ver na lista completa</button>
+                <button type="button" class="acp-btn" data-op-nf-abrir aria-expanded="${!!op.nfAberto}">${op.nfAberto ? "Recolher ▴" : `Por técnico (${nfPor.length}) ▾`}</button></span>`
+                : `<span class="acp-suave">Nada em atraso neste recorte.</span>`}
             </div>
-            <p class="acp-suave op-regra">Regra: OS que estava na agenda de hoje e não foi finalizada. ${fimDia ? `Depois das ${OP_FIM_DIA}h conta <b>tudo</b> o que não foi finalizado (inclusive o que ainda está em campo ou previsto).` : `Até as ${OP_FIM_DIA}h contam só as que já passaram do ponto: <b>atrasada</b> (horário agendado passou e não começou), <b>não concluída</b> (visitou e saiu sem fechar) e <b>reagendada</b> (estava para hoje e foi para outro dia). Em campo e previstas para mais tarde ainda não contam; depois das ${OP_FIM_DIA}h tudo o que não foi finalizado entra.`} OS finalizada por qualquer técnico hoje sai do alerta.</p>
-            ${nfPor.length ? `<div class="op-nf-lista">${nfPor.map(r => `<div class="op-nf-tec"><button type="button" class="op-prod-x" data-op-tec="${esc(r.x.chave)}">${esc(r.x.nome)}</button> <span class="acp-suave">${esc(r.x.grupo)}</span> <b class="op-nf-n">${r.os.length}</b>
-                <div class="op-nf-os">${r.os.map(b => `<a href="#" data-op-os="${esc(b.id)}" class="op-nf-chip ${OP_SIT[b.sit] ? OP_SIT[b.sit][1] : ""}" title="${esc(`${b.info.cliente || ""} · ${tlCurto(b.info.assunto || b.a || "")}`)}">${esc(b.id)} <small>${esc(nfTxt(b))}</small></a>`).join("")}</div></div>`).join("")}</div>`
-                : `<p class="acp-suave">Nada em atraso neste recorte.</p>`}
+            ${nfIds.size && op.nfAberto ? `<div class="op-nfa-corpo">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px"><input class="op-nfa-busca" data-op-nf-busca placeholder="Buscar técnico, grupo ou cidade…" value="${esc(op.nfBusca || "")}">
+                ${op.nfFiltro ? `<span class="acp-suave">só <b>${esc((NF_TIPOS.find(t => t[0] === op.nfFiltro) || [, ""])[1])}</b> · <a href="#" data-op-nf-filtro="${op.nfFiltro}">tirar filtro</a></span>` : `<span class="acp-suave">clique no técnico para ver as OS</span>`}</div>
+              <table class="op-nfa-tab"><thead><tr><th></th><th>Técnico</th><th class="gr">Grupo</th><th class="pil">Composição</th><th class="n">OS</th></tr></thead><tbody>
+              ${nfVis.map(r => { const ab = op.nfTecs.has(r.x.chave); return `<tr class="tec" data-op-nf-tec="${esc(r.x.chave)}" aria-expanded="${ab}"><td class="seta">${ab ? "▾" : "▸"}</td>
+                <td><b>${esc(r.x.nome)}</b>${r.x.cidade ? ` <span class="acp-suave">· ${esc(r.x.cidade)}</span>` : ""}</td><td class="acp-suave gr">${esc(r.x.grupo || "")}</td>
+                <td class="pil"><div style="width:${r.os.length / nfMax * 100}%">${nfPilha(r.os)}</div></td><td class="n"><b>${r.os.length}</b></td></tr>
+                ${ab ? `<tr class="det"><td colspan="5">${nfOsLinhas(r)}</td></tr>` : ""}`; }).join("") || `<tr><td colspan="5" class="acp-suave">Ninguém neste filtro.</td></tr>`}
+              </tbody></table>
+              ${!op.nfBusca && nfLista.length > 8 ? `<div style="margin-top:8px"><button type="button" class="acp-btn" data-op-nf-todos>${op.nfTodos ? "Mostrar só os 8 com mais OS" : `Mostrar todos os ${nfLista.length} técnicos`}</button></div>` : ""}
+            </div>` : ""}
           </div>`;
 
         // 10/12 (tarefa 98): produtividade produtiva × geral + justificativa obrigatória por técnico
@@ -2213,7 +2266,7 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
             ${kpi("Passaram do tempo", k["fin-over"], k["fin-over"] ? "alerta" : "")}
             ${kpi("Em campo agora", k.exec + k.desloc, "", `${k.exec} em execução · ${k.desloc} em deslocamento`)}
             ${kpi("Não concl. / reagendadas", k.interr + k.reag, k.interr + k.reag ? "aviso" : "", `${k.interr} visitas que terminaram sem fechar (reagendada, encaminhada ou outro técnico assumiu) · ${k.reag} reagendadas sem visita`)}
-            ${kpi("Não feito hoje", nfIds.size, nfIds.size ? "aviso" : "ok", "Regra no quadro Não feito hoje, logo abaixo")}
+            ${kpi("Não feito hoje", nfIds.size, nfIds.size ? "alerta" : "ok", "Detalhe e regra na faixa Não feito hoje, logo abaixo")}
             ${kpi("Sem justificativa", `${semJust.length}<small> / ${prodLinhas.length}</small>`, semJust.length ? "aviso" : "ok", "Técnicos do dia sem a justificativa de produtividade (botão Justificar)")}
             ${kpi("Faltam", k.prev + k.atras, "", `${k.prev} previstas · ${k.atras} atrasadas (a agenda passou e não começou)`)}
             ${kpi("Fora da média", cls_.infra.length + cls_.sup.length + cls_.romp.length, "", `Infraestrutura de Rede: ${cls_.infra.length} técnico(s) · Rompimentos: ${cls_.romp.length} OS · ${NOME_SUP}: ${cls_.sup.length} — veja abaixo da Produtividade de hoje`)}
@@ -2246,6 +2299,17 @@ html[data-tema="dark"] .oj-aviso{background:#3a2d12;color:#fde68a}
             if (typeof tlAbrirOs === "function") tlAbrirOs(e.currentTarget.dataset.opOs, { ...est.tl.dados, linhasOs: est.linhasOs || est.tl.dados.linhasOs });
         });
         on("[data-op-recarregar]", "click", async () => { est.tl = null; opRender(); await opCarregar(true); });
+        // 29/12 "Não feito hoje" (Variação A)
+        on("[data-op-nf-ajuda]", "click", e => e.currentTarget.parentElement.classList.toggle("aberta"));
+        on("[data-op-nf-abrir]", "click", () => { op.nfAberto = !op.nfAberto; try { localStorage.setItem("cop_op_nf_aberto", op.nfAberto ? "1" : "0"); } catch { } opRender(); });
+        on("[data-op-nf-filtro]", "click", e => { e.preventDefault(); const s = e.currentTarget.dataset.opNfFiltro; op.nfFiltro = op.nfFiltro === s ? "" : s; if (op.nfFiltro) op.nfAberto = true; opRender(); });
+        on("[data-op-nf-tec]", "click", e => { if (e.target.closest("a")) return; const k = e.currentTarget.dataset.opNfTec; if (op.nfTecs.has(k)) op.nfTecs.delete(k); else op.nfTecs.add(k); opRender(); });
+        on("[data-op-nf-todos]", "click", () => { op.nfTodos = !op.nfTodos; opRender(); });
+        const nfBusca = alvo.querySelector("[data-op-nf-busca]");
+        if (nfBusca) nfBusca.addEventListener("input", () => {
+            op.nfBusca = nfBusca.value; const pos = nfBusca.selectionStart; opRender();
+            const n = $("opHojeConteudo")?.querySelector("[data-op-nf-busca]"); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+        });
         // 10/12 (tarefa 98): pop-up de OBS/justificativa, detalhe da produtividade e planilha do dia
         on("[data-oj-abrir]", "click", e => { e.stopPropagation(); ojAbrir(e.currentTarget.dataset.ojAbrir); });
         on("[data-op-det]", "click", e => { if (e.target.closest("a,button")) return; const k = e.currentTarget.dataset.opDet; op.det = op.det === k ? "" : k; opRender(); });

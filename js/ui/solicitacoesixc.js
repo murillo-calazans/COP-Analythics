@@ -6,6 +6,8 @@
 // avulsa) e Transferência de equipamento (entre almoxarifados). Todo colaborador do COP pede; quem pede vê a análise.
 // "Confirmar alteração" e o fechamento manual só valem para o login do Murillo (conferido no banco, ixc_config).
 // Banco: database/solicitacoes_auditoria.sql (funções ixc_*; o site não lê a tabela tarefas_ixc direto).
+// 29/12: tipo REABERTURA (Murillo: "nas solicitações do analytics, colocar 'REABERTURA'") — OS + motivo + o que fazer;
+// banco: database/solicitacoes_reabertura.sql (coluna motivo, p_motivo). Robô: falta analisar/executar-reabertura.js.
 // Carregado por js/ui/tarefas.js. Sem o SQL rodado, o botão e a aba simplesmente não aparecem.
 (function () {
     const S = { acesso: null, acessoDe: null, lista: null, erro: null, form: false, tipo: "auditoria", rasc: {}, exp: new Set(),
@@ -15,7 +17,17 @@
     const TIPOS = {
         auditoria: { rot: "Auditoria", dica: "Fechamento errado: comodato, materiais, fotos, diagnóstico. Abre a OS de auditoria." },
         conferencia: { rot: "Conferência de equipamentos", dica: "Equipamento retirado sem gerar conferência. A OS de retirada é auditada e refechada com a conferência." },
-        transferencia_equipamento: { rot: "Transferência de equipamento", dica: "Entre almoxarifados (Estoque › Transferências)." }
+        transferencia_equipamento: { rot: "Transferência de equipamento", dica: "Entre almoxarifados (Estoque › Transferências)." },
+        reabertura: { rot: "Reabertura", dica: "Reabrir uma OS finalizada. Diga o motivo e o que precisa ser feito; a data final segue a regra do motivo." }
+    };
+    // motivos da reabertura (código gravado no banco → rótulo e regra da data final; ver memória reabertura_data_regra)
+    const MOTIVOS_REAB = {
+        refazer: ["Refazer serviço (não executado / problema voltou)", "data final = novo fechamento"],
+        diagnostico: ["Acerto de diagnóstico", "data final = novo fechamento"],
+        nao_concluida: ["OS não concluída / finalizada por engano", "data final = novo fechamento"],
+        fluxo: ["Acerto de fluxo (próxima tarefa errada)", "manter a data que o técnico colocou"],
+        texto_fotos: ["Correção de texto, fotos ou anexos", "manter a data que o técnico colocou"],
+        outro: ["Outro (descrever)", "o Murillo decide a data"]
     };
     const ST = {
         recebido: ["Recebido", "rec"], em_analise: ["Em análise", "ana"], aguardando_ok: ["Aguardando OK do Murillo", "agu"],
@@ -99,20 +111,22 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
     function htmlForm() {
         const t = S.tipo, r = S.rasc;
         const v = k => esc(r[k] || "");
-        const osRot = t === "auditoria" ? "ID da OS (se houver)" : t === "conferencia" ? "OS em que o equipamento foi retirado *" : "OS que gerou o movimento *";
+        const osRot = t === "auditoria" ? "ID da OS (se houver)" : t === "conferencia" ? "OS em que o equipamento foi retirado *" : t === "reabertura" ? "ID da OS a reabrir *" : "OS que gerou o movimento *";
+        const mot = MOTIVOS_REAB[r.motivo];
         return `<form class="tf-card" data-sx-form style="display:flex;flex-direction:column;gap:10px">
-            <div><b>Solicitar auditoria / conferência</b> <span class="tf-suave">— vai para o Murillo; a análise no IXC começa sozinha e nada muda no IXC sem o OK dele.</span></div>
+            <div><b>Solicitar auditoria / conferência / reabertura</b> <span class="tf-suave">— vai para o Murillo; a análise no IXC começa sozinha e nada muda no IXC sem o OK dele.</span></div>
             <div class="sx-seg" role="group" aria-label="Tipo">${Object.entries(TIPOS).map(([k, x]) => `<button type="button" class="${t === k ? "on" : ""}" data-sx-tipo="${k}">${x.rot}</button>`).join("")}</div>
             <div class="tf-suave">${esc(TIPOS[t].dica)}</div>
             <div class="sx-form">
               <label>Nome do cliente *<input name="cliente_nome" maxlength="120" value="${v("cliente_nome")}" placeholder="Ex.: GABRIELA NUNES DE LUCENA CARVALHO" autocomplete="off"></label>
               <label>ID do cliente *<input name="cliente_id" maxlength="9" inputmode="numeric" value="${v("cliente_id")}" placeholder="Ex.: 9980" autocomplete="off"></label>
               <label>${osRot}<input name="os_id" maxlength="10" inputmode="numeric" value="${v("os_id")}" placeholder="Ex.: 2107265" autocomplete="off"></label>
-              ${t !== "auditoria" ? `<label${t === "conferencia" ? ' class="lg"' : ""}>Equipamento — patrimônio ou SN/MAC${t === "transferencia_equipamento" ? " *" : " (opcional)"}<input name="equipamento" maxlength="60" value="${v("equipamento")}" placeholder="Ex.: 81657 ou 48575443EF54E8B5" autocomplete="off"></label>` : ""}
+              ${t === "conferencia" || t === "transferencia_equipamento" ? `<label${t === "conferencia" ? ' class="lg"' : ""}>Equipamento — patrimônio ou SN/MAC${t === "transferencia_equipamento" ? " *" : " (opcional)"}<input name="equipamento" maxlength="60" value="${v("equipamento")}" placeholder="Ex.: 81657 ou 48575443EF54E8B5" autocomplete="off"></label>` : ""}
+              ${t === "reabertura" ? `<label class="lg">Motivo da reabertura *<select name="motivo" style="font:inherit;font-weight:400;font-size:.9rem;padding:8px 11px;border:1px solid var(--cor-borda);border-radius:10px;background:var(--cor-fundo);color:var(--cor-texto)"><option value="">— escolha —</option>${Object.entries(MOTIVOS_REAB).map(([k, m]) => `<option value="${k}" ${r.motivo === k ? "selected" : ""}>${esc(m[0])}</option>`).join("")}</select>${mot ? `<span class="tf-suave" style="font-weight:400">Data final: ${esc(mot[1])}.</span>` : ""}</label>` : ""}
               ${t === "transferencia_equipamento" ? `<label class="lg" style="grid-column:2/-1">Almoxarifado de destino (opcional)<input name="almox_destino" maxlength="80" value="${v("almox_destino")}" placeholder="Se não souber, o executor sugere" autocomplete="off"></label>` : ""}
-              <label class="lg">${t === "transferencia_equipamento" ? "Motivo *" : "Observação (opcional)"}<textarea name="obs" maxlength="500" placeholder="${t === "transferencia_equipamento" ? "Por que transferir, de onde para onde…" : "Ex.: técnico trocou a ONU e não lançou o comodato"}">${v("obs")}</textarea></label>
+              <label class="lg">${t === "transferencia_equipamento" ? "Motivo *" : t === "reabertura" ? "O que precisa ser feito na OS reaberta *" : "Observação (opcional)"}<textarea name="obs" maxlength="500" placeholder="${t === "transferencia_equipamento" ? "Por que transferir, de onde para onde…" : t === "reabertura" ? "Ex.: cliente sem sinal de novo no dia seguinte; voltar com o mesmo técnico" : "Ex.: técnico trocou a ONU e não lançou o comodato"}">${v("obs")}</textarea></label>
             </div>
-            <div class="sx-nota">Sem prazo e sem prioridade. Responsável: <b>Murillo</b>. Um pedido por cliente e tipo de cada vez.</div>
+            <div class="sx-nota">Sem prazo e sem prioridade. Responsável: <b>Murillo</b>. ${t === "reabertura" ? "Um pedido por OS de cada vez." : "Um pedido por cliente e tipo de cada vez."}</div>
             <div style="display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
               <span class="tf-suave" data-sx-msg>${esc(S.msgForm)}</span>
               <button type="button" class="tf-btn" data-sx-fechar>Cancelar</button>
@@ -182,13 +196,13 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
         const tipo = (TIPOS[x.tipo] || {}).rot || x.tipo;
         const linha = `<div class="sx-linha" data-sx-exp="${x.tarefa_id}" role="button" tabindex="0" aria-expanded="${exp}">
             <span class="tf-seta">${exp ? "▾" : "▸"}</span><span class="sx-pill tipo">${esc(tipo)}</span>
-            <b class="sx-nome">${esc(x.cliente_id)} — ${esc(x.cliente_nome)}</b>
+            <b class="sx-nome">${x.tipo === "reabertura" && x.os_id ? `OS ${esc(x.os_id)} · ` : ""}${esc(x.cliente_id)} — ${esc(x.cliente_nome)}</b>
             ${x.os_criada ? `<span class="sx-pill ok">OS ${esc(x.os_criada)}</span>` : x.status === "aguardando_ok" && x.codigo_ok ? `<span class="sx-pill agu">${esc(x.codigo_ok)}</span>` : ""}
             <span class="sx-pill ${stCls}">${esc(stTxt)}</span><span class="tf-hora">${quando(x.criado_em)}</span></div>`;
         if (!exp) return `<div class="sx-item">${linha}</div>`;
         return `<div class="sx-item">${linha}<div class="sx-corpo">${trilha(x)}
             <div class="sx-meta"><span>Cliente <b>${esc(x.cliente_id)}</b> ${esc(x.cliente_nome)}</span>
-              ${x.os_id ? `<span>OS ${esc(x.os_id)}</span>` : ""}${x.equipamento ? `<span>Equipamento ${esc(x.equipamento)}</span>` : ""}
+              ${x.os_id ? `<span>OS ${esc(x.os_id)}</span>` : ""}${x.motivo ? `<span>Motivo <b>${esc((MOTIVOS_REAB[x.motivo] || [x.motivo])[0])}</b></span>` : ""}${x.equipamento ? `<span>Equipamento ${esc(x.equipamento)}</span>` : ""}
               ${x.almox_destino ? `<span>Destino ${esc(x.almox_destino)}</span>` : ""}
               <span>de ${esc(x.solicitante_nome || "—")} · ${quando(x.criado_em)}</span><span>Com <b>Murillo</b></span>
               ${x.canal_ok ? `<span>OK pelo ${esc({ escritorio: "Escritório MC", whatsapp: "WhatsApp", site: "site" }[x.canal_ok] || x.canal_ok)}</span>` : ""}</div>
@@ -213,7 +227,7 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
           ${S.ok ? `<div class="tf-aviso" style="background:#dcfce7;color:#15803d">${esc(S.ok)}</div>` : ""}
           ${S.form ? htmlForm() : ""}
           <div class="tf-card">
-            <div class="sx-filtros"><b style="flex:1">${verTodas ? "Solicitações de auditoria / conferência / transferência" : "Minhas solicitações"}</b>
+            <div class="sx-filtros"><b style="flex:1">${verTodas ? "Solicitações de auditoria / conferência / transferência / reabertura" : "Minhas solicitações"}</b>
               <select data-sx-filtro aria-label="Filtro">${[["abertas", `Em aberto (${nAb})`], ["todas", "Todas (90 dias)"], ...Object.entries(TIPOS).map(([k, x]) => [k, x.rot])].map(([v, r]) => `<option value="${v}" ${S.filtro === v ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></div>
             ${vis.map(htmlItem).join("") || `<div class="tf-vazio">${S.filtro === "abertas" ? "Nenhuma solicitação em aberto." : "Nenhuma solicitação neste filtro."}</div>`}
           </div>`;
@@ -221,14 +235,16 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
 
     // ---------- ações ----------
     function lerForm(f) {
-        ["cliente_nome", "cliente_id", "os_id", "equipamento", "almox_destino", "obs"].forEach(k => { if (f[k]) S.rasc[k] = f[k].value; });
+        ["cliente_nome", "cliente_id", "os_id", "equipamento", "almox_destino", "obs", "motivo"].forEach(k => { if (f[k]) S.rasc[k] = f[k].value; });
     }
     function validar() {
         const r = S.rasc, t = S.tipo, txt = k => String(r[k] || "").trim();
         if (txt("cliente_nome").length < 2) return "Informe o nome do cliente.";
         if (!/^\d{1,9}$/.test(txt("cliente_id"))) return "ID do cliente: só números.";
         if (txt("os_id") && !/^\d{1,10}$/.test(txt("os_id"))) return "ID da OS: só números.";
-        if (t !== "auditoria" && !txt("os_id")) return t === "conferencia" ? "Informe a OS em que o equipamento foi retirado." : "Informe a OS que gerou o movimento.";
+        if (t !== "auditoria" && !txt("os_id")) return t === "conferencia" ? "Informe a OS em que o equipamento foi retirado." : t === "reabertura" ? "Informe o ID da OS a reabrir." : "Informe a OS que gerou o movimento.";
+        if (t === "reabertura" && !MOTIVOS_REAB[txt("motivo")]) return "Escolha o motivo da reabertura.";
+        if (t === "reabertura" && txt("obs").length < 5) return "Descreva o que precisa ser feito na OS reaberta.";
         if (t === "transferencia_equipamento" && !txt("equipamento")) return "Informe o patrimônio ou SN/MAC do equipamento.";
         if (t === "transferencia_equipamento" && txt("obs").length < 5) return "Informe o motivo da transferência.";
         return "";
@@ -246,11 +262,13 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
             if (erro) { S.msgForm = erro; rerender(); return; }
             const r = S.rasc, t = S.tipo;
             S.enviando = true; S.msgForm = ""; rerender();
-            const { data, error } = await supabaseClient.rpc("ixc_solicitar", {
+            const params = {
                 p_tipo: t, p_cliente_id: String(r.cliente_id).trim(), p_cliente_nome: String(r.cliente_nome).trim(),
-                p_os_id: String(r.os_id || "").trim() || null, p_equipamento: t === "auditoria" ? null : (String(r.equipamento || "").trim() || null),
+                p_os_id: String(r.os_id || "").trim() || null, p_equipamento: t === "auditoria" || t === "reabertura" ? null : (String(r.equipamento || "").trim() || null),
                 p_almox_destino: t === "transferencia_equipamento" ? (String(r.almox_destino || "").trim() || null) : null,
-                p_obs: String(r.obs || "").trim().slice(0, 500) || null });
+                p_obs: String(r.obs || "").trim().slice(0, 500) || null };
+            if (t === "reabertura") params.p_motivo = String(r.motivo || "").trim(); // só a reabertura manda (os outros tipos funcionam com ou sem o SQL novo)
+            const { data, error } = await supabaseClient.rpc("ixc_solicitar", params);
             S.enviando = false;
             if (error) { S.msgForm = "Não enviou: " + (error.message || error); rerender(); return; }
             S.ok = `Solicitação enviada (tarefa #${data}) — ${TIPOS[t].rot}, cliente ${String(r.cliente_id).trim()}. Vai para o Murillo.`;
@@ -259,8 +277,9 @@ html[data-tema="dark"] .sx-pill.nao{background:rgba(220,38,38,.18);color:#fca5a5
             await carregar(); rerender();
             setTimeout(() => { S.ok = null; }, 15000);
         });
+        on("[data-sx-form] select[name=motivo]", "change", () => { if (form) lerForm(form); rerender(); });
         on("[data-sx-filtro]", "change", e => { S.filtro = e.target.value; rerender(); });
-        const alternar = id => { if (S.exp.has(id)) S.exp.delete(id); else S.exp.add(id); if (S.acao && S.acao.id === id) S.acao = null; rerender(); };
+        const alternar = id => { if (form) lerForm(form); if (S.exp.has(id)) S.exp.delete(id); else S.exp.add(id); if (S.acao && S.acao.id === id) S.acao = null; rerender(); };
         on("[data-sx-exp]", "click", e => alternar(Number(e.currentTarget.dataset.sxExp)));
         on("[data-sx-exp]", "keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); alternar(Number(e.currentTarget.dataset.sxExp)); } });
         on("[data-sx-acao]", "click", e => { S.acao = { id: Number(e.currentTarget.dataset.sxId), tipo: e.currentTarget.dataset.sxAcao }; S.exp.add(S.acao.id); rerender(); });

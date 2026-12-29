@@ -56,7 +56,7 @@
     const SX = () => window.SolicitacoesIxc || null;
     if (!window.SolicitacoesIxc && !document.querySelector('script[data-sx]')) {
         const sc = document.createElement("script");
-        sc.src = "js/ui/solicitacoesixc.js?v=1"; sc.dataset.sx = "1";
+        sc.src = "js/ui/solicitacoesixc.js?v=2"; sc.dataset.sx = "1";
         sc.onload = () => { if (document.getElementById("secao-tarefas")?.classList.contains("ativa") && APP?.usuario) carregar().then(render); };
         document.head.appendChild(sc);
     }
@@ -335,7 +335,7 @@ html[data-tema="dark"] .tf-pill.com{background:#422006;color:#fde68a}
         const nAg = window.MinhaAgenda ? window.MinhaAgenda.pendentes().length : 0;
         // 28/12: aba Solicitações IXC — selo = solicitações em aberto que são do Murillo (tarefas origem ixc em aberto)
         const nIxc = sxDisp() ? (T.lista || []).filter(t => ehIxc(t) && aberta(t) && t.responsavel_id === eu()).length : 0;
-        const btnSol = sxDisp() && SX().podeSolicitar() ? `<button type="button" class="tf-btn sol" data-tf-solicitar title="Pedir auditoria, conferência de equipamentos ou transferência de equipamento — vai para o Murillo">📋 Solicitar auditoria / conferência</button>` : "";
+        const btnSol = sxDisp() && SX().podeSolicitar() ? `<button type="button" class="tf-btn sol" data-tf-solicitar title="Pedir auditoria, conferência de equipamentos, transferência de equipamento ou reabertura de OS — vai para o Murillo">📋 Solicitar auditoria / conferência / reabertura</button>` : "";
         const abas = `<div class="tf-abas">
               <button type="button" class="${T.aba === "minhas" ? "on" : ""}" data-tf-aba="minhas">Minhas tarefas</button>
               <button type="button" class="${T.aba === "agenda" ? "on" : ""}" data-tf-aba="agenda" title="Suas pendências pessoais — só você vê">Minha agenda${nAg ? ` <b>${nAg}</b>` : ""}</button>
