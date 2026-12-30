@@ -12,6 +12,7 @@ const MODULO_DA_SECAO = {
     "agenda-agendadas": "agendador",   // 1ª aba "Ordens" (relatórios)
     "agenda-hoje": "agendador",        // 2ª aba "Agenda"
     "agenda-preagendamento": "agendador", // 3ª aba "Pré-agendamento" das terceiras (30/11)
+    "agenda-roteiro": "agendador",       // 4ª aba "Roteiro interno" — equipe interna por cidade (30/12; substitui o Pré-agend. interno)
     "escala-hoje": "escala",
     "escala-contatos": "escala",
     "escala-capacidade": "escala",
@@ -33,7 +34,7 @@ function podeVerSecao(nome) {
     // 25/11: todo atendente vê o Acompanhamento COP (o conteúdo já vem filtrado pelo grupo do login)
     if (nome === "acompanhamento-cop" || nome === "operacao-hoje" || nome === "tarefas" || nome === "escala-cop") return true;
     // 01/12: todos veem o Pré-agendamento; só admin/editor alteram (tela + RLS de programacao_propostas)
-    if (nome === "agenda-preagendamento") return true;
+    if (nome === "agenda-preagendamento" || nome === "agenda-roteiro") return true;
     return abas.includes(nome);
 }
 
@@ -131,6 +132,7 @@ function mostrarSecao(nome) {
     if (nome === "escala-cop") abrirEscalaCop();
     if (nome === "agenda-agendadas" && typeof carregarAgendaAgendadas === "function") carregarAgendaAgendadas();
     if (nome === "agenda-preagendamento" && typeof renderizarPreAgendamento === "function") renderizarPreAgendamento();
+    if (nome === "agenda-roteiro" && typeof renderizarRoteiroInterno === "function") renderizarRoteiroInterno();
     if (nome === "agenda-hoje") {
         const sub = document.getElementById("agendaHojeData");
         if (sub) sub.textContent = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });

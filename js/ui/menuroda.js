@@ -33,7 +33,7 @@
         const LABELS = {
             "acompanhamento-cop": "Acompanhamento COP", "operacao-hoje": "Operação hoje", "tarefas": "Tarefas", "escala-cop": "Meu COP · Escala", "folha-ponto": "Folha de ponto",
             "clientes-cto": "Cadastro na CTO", alertas: "Alertas", "ctos-lacres": "CTOs e Lacres", enderecos: "Endereços a corrigir",
-            "agenda-agendadas": "Ordens", "agenda-hoje": "Agenda", "agenda-preagendamento": "Pré-agendamento",
+            "agenda-agendadas": "Ordens", "agenda-hoje": "Agenda", "agenda-preagendamento": "Pré-agend. terceiras", "agenda-roteiro": "Roteiro interno",
             "escala-hoje": "Escala do dia", "escala-contatos": "Contatos", "escala-capacidade": "Capacidade", "escala-terceiras": "Programação terceiras",
             usuarios: "Usuários", configuracoes: "Configurações"
         };

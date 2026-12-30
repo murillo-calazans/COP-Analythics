@@ -167,7 +167,12 @@
 
             <button data-secao="agenda-preagendamento">
                 <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                Pré-agendamento
+                Pré-agend. terceiras
+            </button>
+
+            <button data-secao="agenda-roteiro">
+                <svg class="icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M16 11l2 2 4-4"/></svg>
+                Roteiro interno
             </button>
 
             <button data-secao="usuarios">
@@ -367,6 +372,18 @@
             </div>
         </div>
         <div id="agendaPreAgendamentoConteudo"></div>
+    </section>
+
+    <!-- Aba "Roteiro interno" (js/ui/roteirointerno.js, 30/12; substitui o "Pré-agend. interno"): uma aba por cidade, o robô
+         propõe, o roteirista ajusta e o OK (admin ou Murillo) manda para agenda_pedidos. Contrato: previas/roteiro-interno/CONTRATO-roteiro.md -->
+    <section id="secao-agenda-roteiro" class="secao">
+        <div class="escala-topo">
+            <div>
+                <h2>Roteiro interno</h2>
+                <p>Programação da equipe interna por cidade – revise, ajuste e comece o agendamento</p>
+            </div>
+        </div>
+        <div id="agendaRoteiroConteudo"></div>
     </section>
 
     <!-- Aba "Ordens" (js/ui/agendaagendadas.js): só relatórios; a lista das OS fica na aba Agenda > Agendadas (23/11). -->
@@ -788,7 +805,7 @@
 <script src="js/services/relatorios.js"></script>
 
 <script src="js/ui/menulateral.js"></script>
-<script src="js/ui/navegacao.js?v=6"></script>
+<script src="js/ui/navegacao.js?v=7"></script>
 <script src="js/ui/menuroda.js?v=3"></script>
 <script src="js/ui/buscanav.js"></script>
 <script src="js/ui/login.js?v=2"></script>
@@ -814,6 +831,7 @@
 <script src="js/ui/emaberto.js?v=1"></script>
 <script src="js/ui/agendaagendadas.js"></script>
 <script src="js/ui/preagendamento.js?v=12"></script>
+<script src="js/ui/roteirointerno.js?v=1"></script>
 <script src="js/ui/backloghistorico.js"></script>
 <script src="js/ui/timelineagenda.js?v=10"></script>
 <script src="js/ui/paineloperacao.js"></script>
