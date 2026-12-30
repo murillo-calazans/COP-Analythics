@@ -691,22 +691,17 @@ function ativarAbaAgenda(aba) {
     if (!botoes.length) return;
     botoes.forEach(b => b.classList.toggle("ativo", b.dataset.abaAgenda === aba));
     const ia = document.getElementById("agendaHojeConteudo");
-    const ixc = document.getElementById("agendaIxcConteudo");
     const aberto = document.getElementById("agendaAbertoConteudo");
-    const timeline = document.getElementById("agendaTimelineConteudo");
     const backlogHist = document.getElementById("agendaBacklogHistConteudo");
     const navDia = document.getElementById("agendaNavDia");
     const agendadas = document.getElementById("agendaListaAgendadasConteudo");
     if (agendadas) agendadas.hidden = aba !== "agendadas";
     if (aba === "agendadas" && typeof carregarAgendaAgendadas === "function") carregarAgendaAgendadas();
     if (ia) ia.hidden = aba !== "ia";
-    if (ixc) ixc.hidden = aba !== "ixc";
     if (aberto) aberto.hidden = aba !== "aberto";
-    if (timeline) timeline.hidden = aba !== "timeline";
     if (backlogHist) backlogHist.hidden = aba !== "backlog";
     if (navDia) navDia.style.visibility = aba === "ia" ? "" : "hidden";
-    if (aba === "ixc") carregarAgendaIxc();
-    if (aba === "timeline" && typeof carregarTimelineAgenda === "function") carregarTimelineAgenda();
+    // 30/12 (Murillo: "pode tirar essa timeline e agenda IXC"): as duas sub-abas saíram; as funções da Agenda IXC ficaram sem uso
     if (aba === "aberto" && typeof renderizarAgendaBacklog === "function") renderizarAgendaBacklog();
     if (aba === "backlog" && typeof renderizarBacklogHistorico === "function") renderizarBacklogHistorico();
 }
