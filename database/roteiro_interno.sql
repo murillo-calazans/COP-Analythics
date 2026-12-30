@@ -140,12 +140,12 @@ alter table agenda_pedidos add constraint agenda_pedidos_acao_check check (acao 
 alter table agenda_pedidos drop constraint if exists agenda_pedidos_setor_id_check;
 alter table agenda_pedidos add constraint agenda_pedidos_setor_id_check check (setor_id in (4, 7, 34, 52, 59, 61, 73));
 
--- gatilho: a hora do roteiro vale (o Em aberto continua com manhã/tarde)
+-- gatilho: a hora do roteiro vale e o fim fica vazio para o robô (o Em aberto continua com manhã/tarde)
 create or replace function agenda_pedidos_antes() returns trigger
 language plpgsql set search_path = public as $$
 begin
     if new.origem = 'roteiro' and new.ini is not null then
-        new.fim := coalesce(new.fim, new.ini + interval '1 hour');
+        new.fim := null;   -- 30/12 (roteiro_duracao.sql): o robô calcula — 1 h manutenção, 2 h LOS
         new.periodo := case when new.ini < time '12:00' then 'manha' else 'tarde' end;
     else
         new.ini := case new.periodo when 'manha' then time '08:00' else time '13:00' end;
