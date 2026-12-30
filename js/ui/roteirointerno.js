@@ -33,8 +33,12 @@
         { id: "guapimirim", nome: "Guapimirim", subs: ["Guapimirim", "Magé"] },
         { id: "petropolis", nome: "Petrópolis", subs: ["Petrópolis", "Itaipava"], so_internos: true },
         { id: "teresopolis", nome: "Teresópolis", subs: [], so_internos: true },
-        { id: "bom-jardim", nome: "Bom Jardim", subs: ["Bom Jardim", "Duas Barras", "Monerat"] }
+        { id: "bom-jardim", nome: "Bom Jardim", subs: ["Bom Jardim", "Duas Barras", "Monerat"] },
+        // 30/12 Murillo: Casimiro de Abreu e Saquarema "colocar em cidades fora" — e qualquer outra cidade sem aba própria
+        { id: "cidades-fora", nome: "Cidades fora", subs: ["Casimiro de Abreu", "Saquarema"] }
     ];
+    // máximo padrão por técnico (Murillo 30/12): 6 manutenção / 4 quem é só de instalação
+    const maxPadrao = setores => (setores && setores.length && setores.every(s => +s === 7)) ? 4 : 6;
     const SETORES = { 4: "Manutenção", 7: "Instalação", 34: "Recolhimento interno" };
     const ST = {
         gerar: ["Pedido enviado – aguardando o robô", "vai"], gerando: ["Robô montando o roteiro…", "vai"],
@@ -148,7 +152,7 @@
     const bateTec = (t, id, nome) => (id && t.tecnico_id && +id === +t.tecnico_id) || (!!nome && N(nome) === N(t.nome));
     function vagas(t) {
         const cap = E.rot?.capacidades || {}, k = t.tecnico_id ? String(t.tecnico_id) : t.nome;
-        return +(cap[k] ?? t.cfg?.max_os ?? t.max_os ?? 6);
+        return +(cap[k] ?? t.cfg?.max_os ?? t.max_os ?? maxPadrao(t.cfg?.setores));
     }
     const conta = i => ["nova", "manter", "trocar"].includes(i.acao);
     function usadas(t) { return E.itens.filter(i => conta(i) && bateTec(t, i.tecnico_id, i.tecnico_nome)).length; }
@@ -512,14 +516,15 @@ ${S} .ri-vazio .ri-btn{margin-top:12px}
         const hist = (c?.bairros_hist || []).map(b => typeof b === "string" ? { b } : b);
         const base = c?.bairros ? c.bairros.map(b => typeof b === "string" ? { b } : { ...b }) : hist.map(b => ({ ...b, auto: true }));
         E.modal = { tipo: "cfg", tmp: { id: c?.id || null, escala_nome: c?.escala_nome || t?.nome || "", tecnico_id: c?.tecnico_id ?? t?.tecnico_id ?? null, tecnico_nome: c?.tecnico_nome || t?.nome || null,
-            bairros: base, hist, max_os: c?.max_os || t?.max_os || 6, setores: c?.setores || [4, 7, 34], ativo: c ? c.ativo !== false : true, escalaHoje: t?.escala || null } };
+            bairros: base, hist, max_os: c?.max_os || t?.max_os || maxPadrao(c?.setores), setores: c?.setores || [4, 7, 34], ativo: c ? c.ativo !== false : true, escalaHoje: t?.escala || null } };
         desenharModal();
     }
     async function salvarCfg() {
         const t = E.modal.tmp, mx = +($("riMax")?.value || t.max_os);
         const row = { cidade: E.cidade, escala_nome: t.escala_nome, tecnico_id: t.tecnico_id, tecnico_nome: t.tecnico_nome, bairros: t.bairros.length ? t.bairros : null,
-            max_os: Math.max(1, Math.min(20, mx || 6)), setores: [...document.querySelectorAll("[data-ri-setor]")].filter(x => x.checked).map(x => +x.dataset.riSetor),
+            setores: [...document.querySelectorAll("[data-ri-setor]")].filter(x => x.checked).map(x => +x.dataset.riSetor),
             ativo: !!$("riAtivo")?.checked, atualizado_por: E.acesso.nome || null, atualizado_em: new Date().toISOString() };
+        row.max_os = Math.max(1, Math.min(20, mx || maxPadrao(row.setores)));
         if (t.id) row.id = t.id;
         if (t.resetHist) row.bairros = null;
         try { await API().salvarCfg(row); E.cfg = await API().cfg(E.cidade); E.modal = null; aviso("Configuração salva. Vale a partir da próxima proposta (ou use ↻ Recalcular)."); }
